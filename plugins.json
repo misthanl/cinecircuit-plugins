@@ -835,7 +835,7 @@
       "manifest": {
         "id": "douban-wish",
         "name": "豆瓣想看",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "description": "同步豆瓣用户的公开想看记录，检查入库情况后自动添加订阅。",
         "icon": "mdi-movie-search-outline",
         "api_version": 1,
@@ -911,12 +911,8 @@
         "frontend_module": "frontend.js",
         "navigation": {}
       },
-      "package_url": "packages/douban-wish-1.0.0-1f0206cc018fcd1f.zip",
-      "sha256": "1f0206cc018fcd1fe1366c3bb03c22d0dee87138342ee97c1bace68af53fee3a",
-      "supersedes_sha256": [
-        "7bf3f6dbba3bb6942c5981c6898946e2d873f4bd0f7d873b15a8ffad1abfb30f",
-        "d11746bf26b2c939ee4f6afe027a14315da82302ef5af2b8dece6dd2e0743f7e"
-      ]
+      "package_url": "packages/douban-wish-1.0.1-44b5535d2fb03564.zip",
+      "sha256": "44b5535d2fb035642dbea1315274e4b79cf637420ae60864bae6c89d8565bbdc"
     },
     {
       "manifest": {
