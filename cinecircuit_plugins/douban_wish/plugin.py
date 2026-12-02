@@ -12,7 +12,7 @@ from .statistics import subscription_history
 class DoubanWishPlugin(PluginBase):
     disabled_read_actions = ("statistics",)
     manifest = PluginManifest(
-        id="douban-wish", name="豆瓣想看", version="1.0.0",
+        id="douban-wish", name="豆瓣想看", version="1.0.1",
         entrypoint="plugin:DoubanWishPlugin", description="同步豆瓣用户的公开想看记录，检查入库情况后自动添加订阅。",
         icon="mdi-movie-search-outline", frontend_module="frontend.js", schedule_seconds=1800,
         permissions=(PluginPermission.MEDIA_DISCOVER, PluginPermission.SUBSCRIPTION_CREATE,

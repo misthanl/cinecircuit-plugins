@@ -5,10 +5,39 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from .feed import parse_feed, resolve_wish, user_ids
+from .feed import explicit_season, parse_feed, resolve_wish, user_ids
 from .plugin import DoubanWishPlugin
 
 NOW = datetime(2026, 10, 30, 12, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize("titles, expected", [
+    (("嗨！道奇 第一季", "Hey Duggee Season 1"), "S01"),
+    (("嗨！道奇 第二季", "Hey Duggee Season 2"), "S02"),
+    (("嗨！道奇 第三季", "Hey Duggee Season 3"), "S03"),
+    (("数字积木 第一季",), "S01"),
+    (("测试 第十二季",), "S12"),
+    (("Test season 21",), "S21"),
+    (("测试 第2季",), "S02"),
+    (("嗨！道奇", "Hey Duggee"), None),
+    (("第一季", "Season 2"), "ambiguous"),
+])
+def test_explicit_season_titles(titles, expected):
+    assert explicit_season(*titles) == expected
+
+
+def test_separate_wishes_keep_seasons_through_subscription_and_statistics(monkeypatch):
+    ctx = context()
+    ctx.config["users"] = "one"
+    titles = ["嗨！道奇 第一季", "嗨！道奇 第二季", "嗨！道奇 第三季", "数字积木 第一季"]
+    entries = [dict(title=title, source_id=str(i), account="one") for i, title in enumerate(titles)]
+    monkeypatch.setattr("cinecircuit_plugins.douban_wish.plugin.read_user", AsyncMock(return_value=entries))
+    ctx.media.detail.side_effect = [dict(title=row["title"], source_key="douban", source_id=row["source_id"], media_type="tv") for row in entries]
+    ctx.media.resolve_identity.side_effect = [dict(title="嗨！道奇" if i < 3 else "数字积木", source_key="tmdb", source_id="456" if i < 3 else "789", media_type="tv") for i in range(4)]
+    result = asyncio.run(DoubanWishPlugin().run(ctx))
+    assert result["updated_count"] == 4
+    assert [call.args[1]["season"] for call in ctx.subscriptions.create_checked.await_args_list] == ["S01", "S02", "S03", "S01"]
+    assert [row["season"] for row in ctx.state.get("latest_run_statistics")["items"]] == ["S01", "S02", "S03", "S01"]
 
 
 def entry(title="想看测试影片", identity="123", date="Fri, 30 Oct 2026 11:00:00 GMT"):

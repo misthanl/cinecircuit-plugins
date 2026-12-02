@@ -84,4 +84,37 @@ async def resolve_wish(media: Any, entry: dict[str, Any]) -> dict[str, Any] | No
         return None
     if not all(identity.get(key) for key in ("source_key", "source_id", "title")):
         return None
-    return {**identity, "account": entry["account"], "board": entry["account"]}
+    candidate = {**identity, "account": entry["account"], "board": entry["account"]}
+    if kind == "tv":
+        # Recognition can collapse a season-specific subject into a series.
+        # Keep the wish's explicit target instead of guessing from that series.
+        season = explicit_season(entry.get("title"), detail.get("title"), detail.get("original_title"))
+        if season:
+            candidate["season"] = season
+    return candidate
+
+
+def explicit_season(*titles: Any) -> str | None:
+    seasons: set[int] = set()
+    for title in titles:
+        text = str(title or "")
+        for value in re.findall(r"第\s*([0-9零〇一二两三四五六七八九十百]+)\s*季", text):
+            if value.isascii() and value.isdigit():
+                seasons.add(int(value))
+            else:
+                digits = dict(zip("零〇一二两三四五六七八九", (0, 0, 1, 2, 2, 3, 4, 5, 6, 7, 8, 9)))
+                total = current = 0
+                for char in value:
+                    if char in "十百":
+                        total += (current or 1) * (10 if char == "十" else 100)
+                        current = 0
+                    else:
+                        current = current * 10 + digits[char]
+                seasons.add(total + current)
+        seasons.update(int(value) for value in re.findall(r"\bSeason\s+(\d+)\b", text, re.I))
+    if not seasons:
+        return None
+    if len(seasons) != 1 or min(seasons) <= 0:
+        # The host rejects this explicit conflict as season_ambiguous.
+        return "ambiguous"
+    return f"S{next(iter(seasons)):02d}"
