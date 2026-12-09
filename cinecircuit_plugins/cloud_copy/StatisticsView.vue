@@ -15,7 +15,7 @@ function recordAction(name:'retry'|'delete',key:string){const row=data.value?.re
 const search = ref(""), status = ref(""), method = ref(""), pageNumber = ref(1);
 let generation = 0;
 const labels: Record<string,string> = {completed:"复制完成",copied:"等待交接",uncertain:"结果待确认",conflict:"同名冲突",skipped:"未命中秒传",retry:"等待重试",failed:"复制失败"};
-const methods: Record<string,string> = {rapid:"秒传",download_rapid:"下载后秒传",relay:"中转上传",existing:"目标已存在"};
+const methods: Record<string,string> = {rapid:"秒传",download_rapid:"下载后秒传",relay:"中转上传",stream_relay:"流式中转",disk_relay:"落盘中转",range_rapid:"片段验证后秒传",existing:"目标已存在"};
 const metrics = computed(() => [{key:"completed",label:"已复制"},{key:"skipped",label:"已跳过"},{key:"attention",label:"待核对"},{key:"pending",label:"待处理"}]);
 const statusOptions = [{title:"全部处理结果",value:""}, ...Object.entries(labels).map(([value,title]) => ({value,title}))];
 const methodOptions = [{title:"全部复制方式",value:""}, ...Object.entries(methods).map(([value,title]) => ({value,title}))];

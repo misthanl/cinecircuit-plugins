@@ -116,7 +116,7 @@ class CloudCopyPlugin(PluginBase):
                     "options": [
                         {"value": "metadata", "label": "仅使用已有校验信息"},
                         {"value": "verify", "label": "允许读取源文件验证秒传"},
-                        {"value": "relay", "label": "允许服务器中转上传"},
+                        {"value": "relay", "label": "秒传优先，未命中时中转上传"},
                     ],
                 },
                 {
@@ -457,7 +457,7 @@ class CloudCopyPlugin(PluginBase):
             **records[identity],
             "status": result["status"],
             "file_id": result.get("file_id"),
-            "method": result.get("method"),
+            "method": result.get("transport") or result.get("method"),
             "reason": result.get("reason"),
             "updated_at": time.time(),
         }

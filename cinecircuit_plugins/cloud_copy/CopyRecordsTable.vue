@@ -10,7 +10,7 @@ const props=defineProps<{rows:CopyRecord[];buttonComponent:Component;busy?:boole
 const emit=defineEmits<{action:[action:'retry'|'delete',key:string]}>();
 const UiButton=props.buttonComponent;
 const labels:Record<string,string>={completed:'复制完成',copied:'等待交接',uncertain:'结果待确认',conflict:'同名冲突',skipped:'已跳过',retry:'等待重试',failed:'复制失败',queued:'等待执行',running:'正在复制',partial:'部分复制成功'};
-const methods:Record<string,string>={rapid:'秒传',download_rapid:'下载后秒传',relay:'中转上传',existing:'目标已存在'};
+const methods:Record<string,string>={rapid:'秒传',download_rapid:'下载后秒传',relay:'中转上传',stream_relay:'流式中转',disk_relay:'落盘中转',range_rapid:'片段验证后秒传',existing:'目标已存在'};
 const key=(row:CopyRecord)=>row.row_key || row.id || row.identity || '';
 const title=(row:CopyRecord)=>row.names?.join('、') || row.name || row.path || '';
 const status=(row:CopyRecord)=>row.outcome || row.status;
