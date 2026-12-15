@@ -1,5 +1,7 @@
 """Cross-storage policy and journaling; all remote operations use the host SDK."""
 
+from typing import Any
+
 from hashlib import sha256
 import json
 import asyncio
@@ -205,34 +207,18 @@ class CloudCopyPlugin(PluginBase):
         }
 
     async def _drain_pending(self, context, storage, state, source, target, destination, progress):
-        pending = progress["pending"]
-        directories, seen, batch = {}, set(), []
-        for item in pending:
-            path = PurePosixPath(item["relative_path"])
-            key = (str(item["file_id"]), self.copy_version(context, item, path))
-            if key not in seen:
-                seen.add(key)
-                batch.append(item)
+        batch = self._unique_pending(context, progress["pending"])
+        directories: dict[str, str] = {}
         progress["pending"] = batch
-        failed = []
-        errors = []
+        failed: list[dict[str, Any]] = []
+        errors: list[Exception] = []
         processed = 0
         # Only metadata copies in different journals and distinct target paths may overlap.
         width = 2 if context.config.get("policy", "metadata") == "metadata" else 1
-        read_many = getattr(state, "get_many", None)
-        journals = None
-        if batch and callable(read_many):
-            keys = ["records-" + sha256(str(row["file_id"]).encode()).hexdigest()[:3] for row in batch[:20]]
-            loaded = read_many(list(dict.fromkeys(keys)))
-            if isinstance(loaded, dict):
-                journals = {key: loaded.get(key, {}) for key in keys}
+        journals = self._load_journals(state, batch)
         while batch and processed + len(failed) < 20 and not state.get("paused", False):
             group = batch[:min(width, 20 - processed - len(failed))]
-            if len(group) == 2:
-                shards = {sha256(str(row["file_id"]).encode()).hexdigest()[:3] for row in group}
-                paths = {str(PurePosixPath(row["relative_path"])).casefold() for row in group}
-                if len(shards) != 2 or len(paths) != 2:
-                    group = group[:1]
+            group = self._independent_copies(group)
             results = await asyncio.gather(*(
                 self.copy_one(context, storage, state, source, target, destination, item, directories, journals)
                 for item in group
@@ -254,6 +240,40 @@ class CloudCopyPlugin(PluginBase):
             state.set("progress", progress)
             raise errors[0]
         return processed
+
+    def _unique_pending(self, context, pending):
+        seen: set[tuple[str, str]] = set()
+        batch: list[dict[str, Any]] = []
+        for item in pending:
+            path = PurePosixPath(item["relative_path"])
+            key = (str(item["file_id"]), self.copy_version(context, item, path))
+            if key not in seen:
+                seen.add(key)
+                batch.append(item)
+        return batch
+
+
+    @staticmethod
+    def _load_journals(state, batch):
+        read_many = getattr(state, "get_many", None)
+        journals = None
+        if batch and callable(read_many):
+            keys = ["records-" + sha256(str(row["file_id"]).encode()).hexdigest()[:3] for row in batch[:20]]
+            loaded = read_many(list(dict.fromkeys(keys)))
+            if isinstance(loaded, dict):
+                journals = {key: loaded.get(key, {}) for key in keys}
+        return journals
+
+
+    @staticmethod
+    def _independent_copies(group):
+        if len(group) == 2:
+            shards = {sha256(str(row["file_id"]).encode()).hexdigest()[:3] for row in group}
+            paths = {str(PurePosixPath(row["relative_path"])).casefold() for row in group}
+            if len(shards) != 2 or len(paths) != 2:
+                group = group[:1]
+        return group
+
 
     async def collect_changes(
         self, context, storage, state, progress, source, root, same_account, destination

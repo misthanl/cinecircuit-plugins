@@ -104,8 +104,8 @@
         "frontend_module": "frontend.js",
         "navigation": {}
       },
-      "package_url": "packages/auto-signin-1.0.5-905cd3fd55ccb16e.zip",
-      "sha256": "905cd3fd55ccb16e0e9455908f2f10997d57e5c2fc5e3290ffc59d7cf2cbc667"
+      "package_url": "packages/auto-signin-1.0.5-e3c89384b0c898bd.zip",
+      "sha256": "e3c89384b0c898bd6cdfee3b8f6f5ddb90446d69f4bb79fddb0e85d516bf06dd"
     },
     {
       "manifest": {
@@ -237,8 +237,8 @@
           }
         ]
       },
-      "package_url": "packages/brush-flow-1.0.8-376c87b4467ba7db.zip",
-      "sha256": "376c87b4467ba7db8e54f1e7a53ad33fa2e118e733fa0d3c2705cfa9a4f3b0ea"
+      "package_url": "packages/brush-flow-1.0.8-4e5b7bb839b683ad.zip",
+      "sha256": "4e5b7bb839b683ad4c2a356a61fdcc163e422f8a1429dd171c19c9ef9096819e"
     },
     {
       "manifest": {
@@ -396,8 +396,8 @@
         "frontend_module": "frontend.js",
         "navigation": {}
       },
-      "package_url": "packages/cast-profile-enricher-1.0.7-1695580e2baf6a6a.zip",
-      "sha256": "1695580e2baf6a6aeb835432e4d7b4f5de98677d6a62465a42ac975b8880ca93"
+      "package_url": "packages/cast-profile-enricher-1.0.7-e918ae36ec0bd72d.zip",
+      "sha256": "e918ae36ec0bd72d14366c9e635146055d853df411295fd8e3684520617ddee3"
     },
     {
       "manifest": {
@@ -569,8 +569,8 @@
           }
         ]
       },
-      "package_url": "packages/cloud-copy-1.0.6-8407d5700f6c1025.zip",
-      "sha256": "8407d5700f6c10255df85e33769ca412ca1cae1684be7892b639dc75d9acb55d"
+      "package_url": "packages/cloud-copy-1.0.6-0b03da719e436666.zip",
+      "sha256": "0b03da719e43666634541f242a0e34e48edf9e24d41375d6879d05e32992c2a2"
     },
     {
       "manifest": {
@@ -689,8 +689,8 @@
         "navigation": {},
         "jobs": []
       },
-      "package_url": "packages/cookiecloud-1.0.5-f867f72c63f57e1b.zip",
-      "sha256": "f867f72c63f57e1be4253ef30ccaeac1f0bdfe81e6fb1bbc5b2af3ffd0564cb6"
+      "package_url": "packages/cookiecloud-1.0.5-5f93623b1e285d59.zip",
+      "sha256": "5f93623b1e285d59b1abfe8a7b7eef2ea376347861ba3d0b6e73a9d511f63f46"
     },
     {
       "manifest": {
@@ -825,8 +825,8 @@
         "frontend_module": "frontend.js",
         "navigation": {}
       },
-      "package_url": "packages/douban-hot-1.0.5-79647c6b01637551.zip",
-      "sha256": "79647c6b0163755184808266342a3ddfe85d8421dd6d5d60577544731893c400"
+      "package_url": "packages/douban-hot-1.0.5-17f4fff558af7646.zip",
+      "sha256": "17f4fff558af76464870a184d4408bdafe87ee0a060c1faf064aa5d3280626b3"
     },
     {
       "manifest": {
@@ -908,8 +908,8 @@
         "frontend_module": "frontend.js",
         "navigation": {}
       },
-      "package_url": "packages/douban-wish-1.0.2-7c119a1615ce19cf.zip",
-      "sha256": "7c119a1615ce19cf00b59ef9d6a305fabc52356bfba5301b3e1893d91607eabb"
+      "package_url": "packages/douban-wish-1.0.2-3a278a45a902cb05.zip",
+      "sha256": "3a278a45a902cb05559ef43a061d69871a2d5e98feba62f560861ffeaad194b0"
     },
     {
       "manifest": {
@@ -1137,8 +1137,8 @@
           }
         ]
       },
-      "package_url": "packages/explore-menu-1.0.1-abf6a9ec13d1cc38.zip",
-      "sha256": "abf6a9ec13d1cc38339f09edaffbac0800f6d3560fc75e9116dba2290535572f"
+      "package_url": "packages/explore-menu-1.0.1-c96dadb1bfb90cb0.zip",
+      "sha256": "c96dadb1bfb90cb02fc0b71fd7188de8058f34901da374674c6267b69418cf38"
     },
     {
       "manifest": {
@@ -1319,8 +1319,8 @@
           }
         ]
       },
-      "package_url": "packages/iyuu-autoseed-1.0.4-ffd52ca7c954db3a.zip",
-      "sha256": "ffd52ca7c954db3a4465d3b4938acc6ed5383db871b3187bd11560dedc2d955d"
+      "package_url": "packages/iyuu-autoseed-1.0.4-79c00ebd370e7147.zip",
+      "sha256": "79c00ebd370e714725094533fbc4aa84a5c7d87d47f77f06b67b0fa99809f2ca"
     },
     {
       "manifest": {
@@ -1590,8 +1590,8 @@
         "frontend_module": "frontend.js",
         "navigation": {}
       },
-      "package_url": "packages/maoyan-rank-1.0.7-b5ed77ae6dfac9b4.zip",
-      "sha256": "b5ed77ae6dfac9b455829b974a499a22165bc75a101f331eedd8d25d2d043109"
+      "package_url": "packages/maoyan-rank-1.0.7-026a9295f6d0e00b.zip",
+      "sha256": "026a9295f6d0e00b7f33e77abea3cbc25995deaacd8a5c926487dd9731ccd23e"
     },
     {
       "manifest": {
@@ -2389,8 +2389,8 @@
         "frontend_module": "frontend.js",
         "navigation": {}
       },
-      "package_url": "packages/emby-cover-generator-1.0.8-acb6bea4dd3a1f04.zip",
-      "sha256": "acb6bea4dd3a1f041dae132c9d22f3fdce3040b7641d9ea73afe742e8b94bc3b"
+      "package_url": "packages/emby-cover-generator-1.0.8-3cfb9335a66c5d85.zip",
+      "sha256": "3cfb9335a66c5d8517dbeb33df1f0a090142995ccfd2779d564319d3534aa230"
     },
     {
       "manifest": {
@@ -2872,8 +2872,8 @@
         "frontend_module": "frontend.js",
         "navigation": {}
       },
-      "package_url": "packages/overseas-tv-1.0.5-d84df35b8bd00bec.zip",
-      "sha256": "d84df35b8bd00bec26d1f95e2f6a0259473b6560beaacb93a4ce5e9d17fc4722"
+      "package_url": "packages/overseas-tv-1.0.5-1f3f1b11cd04a45c.zip",
+      "sha256": "1f3f1b11cd04a45c722d71de94c79547a0aad3983d9902465d68f430b03e0e09"
     },
     {
       "manifest": {
@@ -2951,8 +2951,8 @@
         "frontend_module": "frontend.js",
         "navigation": {}
       },
-      "package_url": "packages/storage-recycle-cleaner-1.0.4-b04d4d4b3e7b81ea.zip",
-      "sha256": "b04d4d4b3e7b81ea2f5ad2adfd64abbdff0202a02bef5362db624fae82d38961"
+      "package_url": "packages/storage-recycle-cleaner-1.0.4-0465cd4a06b82ec3.zip",
+      "sha256": "0465cd4a06b82ec35b721d8d2a2fb04e57a65d5af911036e7b22dad073891ec3"
     },
     {
       "manifest": {
@@ -3327,8 +3327,8 @@
           "visibility_config_key": "show_sidebar_nav"
         }
       },
-      "package_url": "packages/subtitle-manager-1.0.10-d1441b8dcc436560.zip",
-      "sha256": "d1441b8dcc4365607d0633b009906c587ea44de4ed77a133c488b7fd28fe8562"
+      "package_url": "packages/subtitle-manager-1.0.10-8bd341d13f8c618e.zip",
+      "sha256": "8bd341d13f8c618e2e5f3b2303fb1eff9281e5ffd6a6a5ee14bfc0b84bb422fa"
     },
     {
       "manifest": {
@@ -3524,8 +3524,8 @@
           }
         ]
       },
-      "package_url": "packages/torrent-transfer-1.0.4-1a2cfc4222b7d556.zip",
-      "sha256": "1a2cfc4222b7d5569f3bda75372019c002b3ad476931449aed8b62010b96c294"
+      "package_url": "packages/torrent-transfer-1.0.4-8f3eb2bb01219a3f.zip",
+      "sha256": "8f3eb2bb01219a3f847f9b242e7d7bde6e9c31d495875cd2415c3bbc6871187a"
     }
   ]
 }

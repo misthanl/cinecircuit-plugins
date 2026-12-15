@@ -759,6 +759,15 @@ class LibraryArtworkPlugin(PluginBase):
             return False
         return hashlib.sha256(path.read_bytes()).hexdigest() == self.FONT_SHA256
 
+    @staticmethod
+    def _unique_cover_items(items):
+        unique: dict[str, dict[str, Any]] = {}
+        for item in items:
+            if item.get("id"):
+                unique.setdefault(str(item["id"]), item)
+        return unique
+
+
     async def _download_images(
         self,
         context: PluginContext,
@@ -792,12 +801,9 @@ class LibraryArtworkPlugin(PluginBase):
                     )
             return None
 
-        unique = {}
-        for item in items:
-            if item.get("id"):
-                unique.setdefault(str(item["id"]), item)
+        unique = self._unique_cover_items(items)
         candidates = list(unique.values())[:limit * 3]
-        images = []
+        images: list[bytes] = []
         seen = set()
         while candidates and len(images) < limit:
             size = min(4, limit - len(images))

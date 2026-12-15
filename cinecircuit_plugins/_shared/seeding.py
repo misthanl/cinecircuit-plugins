@@ -1,5 +1,7 @@
 """Shared lifecycle for independently installed seed-management plugins."""
 
+from typing import Any
+
 from datetime import datetime
 from hashlib import sha256
 from pathlib import PurePosixPath
@@ -71,7 +73,7 @@ def apply_paths(path, pairs):
 
 
 async def inventory(sdk, uid, completed_only=True):
-    items = []
+    items: list[dict[str, Any]] = []
     for offset in range(0, 100001, 500):
         page = await sdk.inventory(uid, offset=offset, limit=500, completed_only=completed_only)
         if not page["items"] and len(items) < page["total"]:
@@ -352,6 +354,19 @@ async def check_row(context, sdk, row, counts):
             record(context, row["item_key"], status, row.get("payload"),
                    {**data, "waits": waits, "next_check": time() + min(900, 60 * 2 ** min(waits // 4, 4))})
         return
+    if not await _finalize_checked_seed(sdk, data, receipt, source, counts):
+        return
+    record(
+        context,
+        row["item_key"],
+        "seeding" if data.get("auto_start") else "paused",
+        row.get("payload"),
+        data,
+    )
+    return True
+
+
+async def _finalize_checked_seed(sdk, data, receipt, source, counts):
     if data.get("auto_start"):
         await sdk.operate(
             receipt["downloader_id"],
@@ -363,7 +378,7 @@ async def check_row(context, sdk, row, counts):
     if data.get("remove_source"):
         latest = await sdk.inspect(receipt["downloader_id"], receipt["hash"], added_on=receipt["task_added_on"])
         if not latest or not complete(latest) or latest.get("added_on") != receipt["task_added_on"]:
-            return
+            return False
         await sdk.operate(
             source["downloader_id"],
             source["hash"],
@@ -371,11 +386,4 @@ async def check_row(context, sdk, row, counts):
             added_on=source["added_on"],
         )
         counts["source_removed"] += 1
-    record(
-        context,
-        row["item_key"],
-        "seeding" if data.get("auto_start") else "paused",
-        row.get("payload"),
-        data,
-    )
     return True

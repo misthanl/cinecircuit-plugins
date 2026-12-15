@@ -158,41 +158,13 @@ class CookieCloudPlugin(PluginBase):
         cookies: list[dict[str, Any]],
         summary: dict[str, int],
     ) -> None:
-        indexed: dict[str, list[int]] = {}
-        for index, cookie in enumerate(cookies):
-            domain = str(cookie.get("domain") or "").strip().casefold().lstrip(".")
-            if domain:
-                indexed.setdefault(domain, []).append(index)
+        indexed = self._index_cookie_domains(cookies)
         state = context.state.scoped("site-validation-v1")
         previous = state.get("verified", {}) or {}
         manual = getattr(context, "trigger", "") == "manual"
         now = time.time()
-        verified = {}
-        jobs = []
-        for resource in catalog.get("items", []):
-            if "cookie" not in resource.get("credential_imports", ()):
-                continue
-            domains = [resource["cookie_host"]] if resource.get("cookie_host") else resource.get("domains") or []
-            matches: set[int] = set()
-            for value in domains:
-                parts = str(value).strip().casefold().lstrip(".").split(".")
-                for start in range(len(parts)):
-                    matches.update(indexed.get(".".join(parts[start:]), []))
-            cookie = _cookie_header((cookies[i] for i in sorted(matches)), domains,
-                                    path=resource.get("cookie_path") or "/", secure=resource.get("cookie_https", True))
-            if not cookie:
-                summary["ignored"] += 1
-                context.logger.info(
-                    "CookieCloud 忽略站点 %s：快照中没有匹配 Cookie", resource.get("name")
-                )
-                continue
-            key = hashlib.sha256(repr((resource.get("site_id"), resource.get("revision"), resource.get("id"), domains,
-                resource.get("cookie_path"), resource.get("cookie_https"), cookie)).encode()).hexdigest()
-            if resource.get("site_id") and not manual and previous.get(key, 0) > now:
-                verified[key] = previous[key]
-                summary["valid"] += 1
-                continue
-            jobs.append((key, resource, cookie))
+        verified: dict[str, float] = {}
+        jobs = self._pending_site_checks(context, catalog, cookies, summary, indexed, previous, manual, now, verified)
 
         async def sync(key, resource, cookie):
             summary["checked"] += 1
@@ -207,6 +179,51 @@ class CookieCloudPlugin(PluginBase):
             await asyncio.gather(*(sync(*job) for job in jobs[i:i+3]))
         if previous != verified:
             state.set("verified", dict(list(verified.items())[-1000:]), ttl_seconds=43200)
+
+    @staticmethod
+    def _index_cookie_domains(cookies):
+        indexed: dict[str, list[int]] = {}
+        for index, cookie_row in enumerate(cookies):
+            domain = str(cookie_row.get("domain") or "").strip().casefold().lstrip(".")
+            if domain:
+                indexed.setdefault(domain, []).append(index)
+        return indexed
+
+
+    @staticmethod
+    def _resource_cookie(resource, cookies, indexed):
+        domains = [resource["cookie_host"]] if resource.get("cookie_host") else resource.get("domains") or []
+        matches: set[int] = set()
+        for value in domains:
+            parts = str(value).strip().casefold().lstrip(".").split(".")
+            for start in range(len(parts)):
+                matches.update(indexed.get(".".join(parts[start:]), []))
+        cookie = _cookie_header((cookies[i] for i in sorted(matches)), domains,
+                                path=resource.get("cookie_path") or "/", secure=resource.get("cookie_https", True))
+        return domains, cookie
+
+
+    def _pending_site_checks(self, context, catalog, cookies, summary, indexed, previous, manual, now, verified):
+        jobs = []
+        for resource in catalog.get("items", []):
+            if "cookie" not in resource.get("credential_imports", ()):
+                continue
+            domains, cookie = self._resource_cookie(resource, cookies, indexed)
+            if not cookie:
+                summary["ignored"] += 1
+                context.logger.info(
+                    "CookieCloud 忽略站点 %s：快照中没有匹配 Cookie", resource.get("name")
+                )
+                continue
+            key = hashlib.sha256(repr((resource.get("site_id"), resource.get("revision"), resource.get("id"), domains,
+                resource.get("cookie_path"), resource.get("cookie_https"), cookie)).encode()).hexdigest()
+            if resource.get("site_id") and not manual and previous.get(key, 0) > now:
+                verified[key] = previous[key]
+                summary["valid"] += 1
+                continue
+            jobs.append((key, resource, cookie))
+        return jobs
+
 
     @staticmethod
     async def _sync_site(

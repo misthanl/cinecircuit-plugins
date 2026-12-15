@@ -66,18 +66,22 @@ async def translations(context, state, roles):
                 state.translation_unavailable = True
                 context.logger.warning("AI 角色翻译不可用，保留原文：%s", type(exc).__name__)
                 break
-            for role in batch:
-                value = str(result.get(role) or "").strip()
-                if not re.fullmatch(r"[\u3400-\u9fff]{2,16}", value):
-                    value = ""
-                state.translations[role] = value
-                if store:
-                    try:
-                        store.set_cache(
-                            "cache:role:" + digest(role), {"translation": value},
-                            prefix="cache:", max_entries=1000, max_bytes=8 * 1024 * 1024,
-                            ttl_seconds=86400 if value else 21600,
-                        )
-                    except Exception:
-                        context.logger.warning("未能保存角色翻译缓存")
+            _apply_translations(context, state, store, batch, result)
         return state.translations
+
+
+def _apply_translations(context, state, store, batch, result):
+    for role in batch:
+        value = str(result.get(role) or "").strip()
+        if not re.fullmatch(r"[\u3400-\u9fff]{2,16}", value):
+            value = ""
+        state.translations[role] = value
+        if store:
+            try:
+                store.set_cache(
+                    "cache:role:" + digest(role), {"translation": value},
+                    prefix="cache:", max_entries=1000, max_bytes=8 * 1024 * 1024,
+                    ttl_seconds=86400 if value else 21600,
+                )
+            except Exception:
+                context.logger.warning("未能保存角色翻译缓存")

@@ -23,7 +23,7 @@ def test_douban_logs_chinese_but_preserves_machine_readable_results(monkeypatch)
 
     candidate = {"title": "示例剧集", "season": "S02"}
     result = {"status": "in_library", "reason": "season_complete"}
-    context = SimpleNamespace(logger=Mock())
+    context = SimpleNamespace(logger=Mock(), items=SimpleNamespace(processed=lambda key: False))
     monkeypatch.setattr(DoubanWatchlistPlugin, "_prepare_candidate", AsyncMock(return_value=candidate))
     monkeypatch.setattr(DoubanWatchlistPlugin, "_create_candidate", AsyncMock(return_value=result))
     actions = asyncio.run(DoubanWatchlistPlugin._apply_candidates(context, {"key": candidate}))

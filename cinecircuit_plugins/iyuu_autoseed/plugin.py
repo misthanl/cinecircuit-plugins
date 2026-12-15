@@ -87,22 +87,7 @@ class IyuuAutoSeedPlugin(PluginBase):
         def host(value):
             return (urlsplit(value).hostname or "").lower().removeprefix("www.")
 
-        by_site = {}
-        for resource in catalog:
-            by_site.setdefault(resource.get("site_id"), set()).update(
-                v.lower().removeprefix("www.") for v in resource.get("domains", [])
-            )
-        by_domain = {}
-        conflicts = set()
-        for local in descriptors:
-            if not local["enabled"] or (selected and local["id"] not in selected):
-                continue
-            aliases = {local["host"].lower().removeprefix("www.")} | by_site.get(local["id"], set())
-            for alias in aliases:
-                if alias:
-                    if alias in by_domain and by_domain[alias][0]["id"] != local["id"]:
-                        conflicts.add(alias)
-                    by_domain.setdefault(alias, (local, aliases))
+        by_domain, conflicts = self._local_site_aliases(catalog, descriptors, selected)
         for remote in client.sites:
             domain = host(remote.get("base_url") or "")
             if domain not in by_domain or domain in conflicts:
@@ -115,6 +100,27 @@ class IyuuAutoSeedPlugin(PluginBase):
             result[str(remote["id"])] = {**local, "download_template": template.lstrip("/")}
         return result
 
+    @staticmethod
+    def _local_site_aliases(catalog, descriptors, selected):
+        by_site: dict[str, set[str]] = {}
+        for resource in catalog:
+            by_site.setdefault(resource.get("site_id"), set()).update(
+                v.lower().removeprefix("www.") for v in resource.get("domains", [])
+            )
+        by_domain: dict[str, tuple[dict[str, Any], set[str]]] = {}
+        conflicts = set()
+        for local in descriptors:
+            if not local["enabled"] or (selected and local["id"] not in selected):
+                continue
+            aliases = {local["host"].lower().removeprefix("www.")} | by_site.get(local["id"], set())
+            for alias in aliases:
+                if alias:
+                    if alias in by_domain and by_domain[alias][0]["id"] != local["id"]:
+                        conflicts.add(alias)
+                    by_domain.setdefault(alias, (local, aliases))
+        return by_domain, conflicts
+
+
     async def reseed(self, context, sdk):
         config = context.config
         source_ids = config.get("downloaders") or []
@@ -124,7 +130,7 @@ class IyuuAutoSeedPlugin(PluginBase):
         if target and target in source_ids:
             raise ValueError("主辅分离下载器不能同时作为来源下载器")
         client = None
-        run = {"seen": set(), "indexes": {}}
+        run: dict[str, Any] = {"seen": set(), "indexes": {}}
         result: dict[str, Any] = {
             "status": "completed",
             "added": 0,
@@ -246,8 +252,37 @@ class IyuuAutoSeedPlugin(PluginBase):
             result["failed"] += len(batch)
             return
         run = run or {"seen": set(), "indexes": {}}
-        candidates = []
         target = target or source_id
+        candidates = self._matched_candidates(matches, by_hash, site_map, target, result)
+        if not candidates:
+            return
+        blocked = self.blocked(context, list(dict.fromkeys(row[0] for row in candidates if row[0] not in run["seen"])))
+        indexes = run["indexes"]
+        hashes = [str(seed["info_hash"]).lower() for key, _, _, seed in candidates
+                  if key not in blocked and key not in run["seen"]]
+        index = indexes.get(target)
+        if index is None and hashes:
+            try:
+                index = await target_index(sdk, target, hashes)
+                if len(set(hashes)) > 240:
+                    indexes[target] = index
+            except Exception:
+                index = None
+        files: dict[str, Any] = {}
+        attempted = set()
+        for key, source, site, seed in candidates:
+            attempt = (key, source["hash"], site["id"], str(seed.get("torrent_id")))
+            if key in run["seen"] or key in blocked or attempt in attempted:
+                result["skipped"] += 1
+                continue
+            attempted.add(attempt)
+            if await self.seed_one(context, sdk, source, target, site, seed, result,
+                                   index=index, files=files, blocked=blocked):
+                run["seen"].add(key)
+
+    @staticmethod
+    def _matched_candidates(matches, by_hash, site_map, target, result):
+        candidates = []
         for source_hash, group in matches.items():
             source = by_hash.get(str(source_hash).lower())
             if not source or not isinstance(group, dict):
@@ -263,31 +298,8 @@ class IyuuAutoSeedPlugin(PluginBase):
                     continue
                 result["matched"] += 1
                 candidates.append((key_for(target, identity), source, site, seed))
-        if not candidates:
-            return
-        blocked = self.blocked(context, list(dict.fromkeys(row[0] for row in candidates if row[0] not in run["seen"])))
-        indexes = run["indexes"]
-        hashes = [str(seed["info_hash"]).lower() for key, _, _, seed in candidates
-                  if key not in blocked and key not in run["seen"]]
-        index = indexes.get(target)
-        if index is None and hashes:
-            try:
-                index = await target_index(sdk, target, hashes)
-                if len(set(hashes)) > 240:
-                    indexes[target] = index
-            except Exception:
-                index = None
-        files = {}
-        attempted = set()
-        for key, source, site, seed in candidates:
-            attempt = (key, source["hash"], site["id"], str(seed.get("torrent_id")))
-            if key in run["seen"] or key in blocked or attempt in attempted:
-                result["skipped"] += 1
-                continue
-            attempted.add(attempt)
-            if await self.seed_one(context, sdk, source, target, site, seed, result,
-                                   index=index, files=files, blocked=blocked):
-                run["seen"].add(key)
+        return candidates
+
 
     async def matched_torrent(self, sdk, source, site, seed, identity, files=None):
         template = str(site.get("download_template") or "").replace("{}", str(seed["torrent_id"]))

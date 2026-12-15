@@ -52,7 +52,7 @@ class DoubanWishPlugin(PluginBase):
         return result
 
     async def _sync(self, context: PluginContext, users: list[str], days: int, actions: list[dict[str, Any]]) -> dict[str, Any]:
-        entries = {}
+        entries: dict[str, dict[str, Any]] = {}
         failed = []
         cache = RunCache(context, "wish-rss-v1")
         users = list(dict.fromkeys(users))

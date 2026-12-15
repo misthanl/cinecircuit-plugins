@@ -148,6 +148,14 @@ class ArtworkGenerationRun:
                   listing.get("total"), self.config, tags, self.plugin.manifest.version]
         return hashlib.sha256(json.dumps(inputs, sort_keys=True, default=str).encode()).hexdigest()
 
+    @staticmethod
+    def _previous_output_intact(saved: dict[str, Any]) -> bool:
+        output = Path(saved["output_path"]) if saved.get("output_path") else None
+        try:
+            return bool(output and output.is_file() and output.stat().st_size == saved.get("bytes"))
+        except OSError:
+            return False
+
     async def _generate_library(
         self,
         library: dict[str, Any],
@@ -166,23 +174,12 @@ class ArtworkGenerationRun:
         signature = self._source_signature(library, listing)
         previous = self.context.items.get(item_key) or {}
         saved = previous.get("result") or {}
-        output = Path(saved["output_path"]) if saved.get("output_path") else None
-        try:
-            intact = bool(output and output.is_file() and output.stat().st_size == saved.get("bytes"))
-        except OSError:
-            intact = False
+        intact = self._previous_output_intact(saved)
         if (intact and signature and self.skip_unchanged and not self.dry_run
                 and previous.get("status") == "updated" and saved.get("source_signature") == signature):
             return {"library_id": library_id, "name": library_name, "status": "unchanged"}
-        sources = [dict(row) for row in listing.get("items") or []]
-        images = await self.plugin._download_images(
-            self.context,
-            self.server_id,
-            sources,
-            self.image_sources,
-            self.source_limit,
-        )
-        failed = any(row.get("_cover_failed") for row in sources)
+        images, failed = await self._cover_sources(listing)
+
         if not images and (failed or saved.get("source_images")) and not self.dry_run:
             raise ValueError("未读取到封面素材，保留上次封面")
         cover = await asyncio.to_thread(self._render_cover, library, listing, images)
@@ -190,15 +187,7 @@ class ArtworkGenerationRun:
         unchanged = self._unchanged(previous, digest)
         if unchanged and intact and not self.dry_run:
             return {"library_id": library_id, "name": library_name, "status": "unchanged"}
-        from .encoding import save_cover
-
-        output_path = await asyncio.to_thread(
-            save_cover,
-            cover,
-            server=self.server_id,
-            library=library_id,
-            image_format=self.image_format,
-        )
+        output_path = await self._save_generated_cover(cover, library_id)
         if unchanged:
             return {
                 "library_id": library_id,
@@ -211,6 +200,30 @@ class ArtworkGenerationRun:
             result["source_signature"] = signature
         await self._publish_cover(cover, result, item_key, library_id, library_name)
         return result
+
+    async def _cover_sources(self, listing: dict[str, Any]) -> tuple[list[bytes], bool]:
+        sources = [dict(row) for row in listing.get("items") or []]
+        images = await self.plugin._download_images(
+            self.context,
+            self.server_id,
+            sources,
+            self.image_sources,
+            self.source_limit,
+        )
+        failed = any(row.get("_cover_failed") for row in sources)
+        return images, failed
+
+    async def _save_generated_cover(self, cover: bytes, library_id: str) -> Path:
+        from .encoding import save_cover
+
+        return await asyncio.to_thread(
+            save_cover,
+            cover,
+            server=self.server_id,
+            library=library_id,
+            image_format=self.image_format,
+        )
+
 
     def _render_cover(
         self,

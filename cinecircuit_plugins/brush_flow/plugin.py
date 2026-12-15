@@ -129,7 +129,7 @@ class SiteTrafficPlugin(PluginBase):
         if not bool(context.config.get("enabled", True)):
             return {"status": "disabled", "added": 0, "tasks": 0}
         configured = self._tasks(context.config)
-        snapshot = {}
+        snapshot: dict[str, Any] = {}
         cleanup = await check_downloads(context, due_tasks(context, configured, check=True), snapshot)
         tasks = due_tasks(context, configured)
         result = await self._run_tasks(context, tasks, snapshot)
@@ -182,6 +182,16 @@ class SiteTrafficPlugin(PluginBase):
             return await self._check_downloads(context)
         raise KeyError("刷流插件页面操作不存在")
 
+    async def _cached_task_feed(self, context, task, sites, site_id, feeds):
+        key = (site_id, bool(task.get("use_rss")))
+        if feeds is None:
+            feeds = {}
+        if key not in feeds:
+            if len(feeds) >= 16:
+                feeds.pop(next(iter(feeds)))
+            feeds[key] = await self._task_feed(context, task, sites, site_id)
+        return feeds[key]
+
     async def _run_tasks(
         self, context: PluginContext, tasks: list[dict[str, Any]], snapshot=None
     ) -> dict[str, Any]:
@@ -197,7 +207,7 @@ class SiteTrafficPlugin(PluginBase):
             raise
         added = 0
         results: list[dict[str, Any]] = []
-        feeds = {}
+        feeds: dict[str, Any] = {}
         failures = []
         for task in tasks:
             try:
@@ -368,14 +378,7 @@ class SiteTrafficPlugin(PluginBase):
             return {"task_id": task["id"], "matched": 0, "added": 0, "reason": "达到体积上限" if volume == 0 else "达到任务数量上限"}
         sites = self._site_actions(context)
         site_id = str(task.get("site_id") or "")
-        key = (site_id, bool(task.get("use_rss")))
-        if feeds is None:
-            feeds = {}
-        if key not in feeds:
-            if len(feeds) >= 16:
-                feeds.pop(next(iter(feeds)))
-            feeds[key] = await self._task_feed(context, task, sites, site_id)
-        feed = feeds[key]
+        feed = await self._cached_task_feed(context, task, sites, site_id, feeds)
         candidates = [
             item
             for item in feed.get("items", [])

@@ -137,31 +137,69 @@ class SiteCheckinPlugin(PluginBase):
         unavailable = self._unavailable_sign_sites(inventory)
         login_ids = self._login_ids(inventory, login_ids, site_ids)
         enabled = {str(x["id"]) for x in inventory.get("items", []) if x.get("enabled", True)}
-        results: list[dict[str, Any]] = []
         today = datetime.now().astimezone().date().isoformat()
         day = retry["day"] if retry else today
-        skipped_count = 0
-        blocked = {}
         pattern = str(context.config.get("retry_keyword") or "").strip()
         if retry:
-            # Only execute the original failed operations still selected by the user.
-            selections = {"login": login_ids, "sign": site_ids}
-            work = {"login": [], "sign": []}
-            for mode, site_id in retry["entries"]:
-                saved = self._saved(context, day, mode, site_id)
-                if saved.get("retry_at") != retry["retry_at"] or saved.get("ok"):
-                    continue
-                if (site_id not in selections[mode] or site_id not in enabled
-                        or (mode == "sign" and site_id in unavailable)
-                        or not self._retryable(saved, pattern)
-                        or (day != today and self._saved(context, today, mode, site_id))):
-                    row = dict(saved, status="cancelled", message="已取消重试")
-                    row.pop("retry_at")
-                    self._record_results(context, day, site_names, [row])
-                    continue
-                if site_id not in work[mode]:
-                    work[mode].append(site_id)
-            login_ids, site_ids = work["login"], work["sign"]
+            login_ids, site_ids = self._retry_selection(
+                context, retry, today, site_names, enabled, unavailable, login_ids, site_ids, pattern
+            )
+        results, skipped_count = await self._run_selected(
+            context, day, retry, inventory, enabled, unavailable, login_ids, site_ids, semaphore, pattern
+        )
+        return await self._finish_run(context, retry, day, today, site_names, results, skipped_count, pattern)
+
+    async def _finish_run(self, context, retry, day, today, site_names, results, skipped_count, pattern):
+        if retry:
+            for row in results:
+                row["retry_count"] = 1
+        else:
+            self._schedule_retry(context, day, results, pattern)
+        self._record_results(context, day, site_names, results)
+        if retry and day != today:
+            # A post-midnight operation belongs to the new site's calendar day too.
+            self._record_results(context, today, site_names, results)
+        for mode in ("login", "sign"):
+            await self._notify_site_results(context, [
+                row for row in results if row["mode"] == mode
+                and not row.get("retry_at") and not row.get("deferred_by_login")
+            ])
+        return {
+            "site_count": len(results),
+            "skipped_count": skipped_count,
+            "updated_count": sum(1 for row in results if row.get("ok")),
+            "results": results,
+        }
+
+    def _retry_selection(
+        self, context, retry, today, site_names, enabled, unavailable, login_ids, site_ids, pattern
+    ):
+        day = retry["day"]
+        # Only execute the original failed operations still selected by the user.
+        selections = {"login": login_ids, "sign": site_ids}
+        work: dict[str, list[str]] = {"login": [], "sign": []}
+        for mode, site_id in retry["entries"]:
+            saved = self._saved(context, day, mode, site_id)
+            if saved.get("retry_at") != retry["retry_at"] or saved.get("ok"):
+                continue
+            if (site_id not in selections[mode] or site_id not in enabled
+                    or (mode == "sign" and site_id in unavailable)
+                    or not self._retryable(saved, pattern)
+                    or (day != today and self._saved(context, today, mode, site_id))):
+                row = dict(saved, status="cancelled", message="已取消重试")
+                row.pop("retry_at")
+                self._record_results(context, day, site_names, [row])
+                continue
+            if site_id not in work[mode]:
+                work[mode].append(site_id)
+        return work["login"], work["sign"]
+
+    async def _run_selected(
+        self, context, day, retry, inventory, enabled, unavailable, login_ids, site_ids, semaphore, pattern
+    ):
+        results = []
+        skipped_count = 0
+        blocked = {}
         for mode, selected_ids in (("login", login_ids), ("sign", site_ids)):
             pending_ids = []
             for site_id in dict.fromkeys(selected_ids):
@@ -191,26 +229,7 @@ class SiteCheckinPlugin(PluginBase):
                              for key in pending_ids if key in blocked)
             results.extend(batch)
 
-        if retry:
-            for row in results:
-                row["retry_count"] = 1
-        else:
-            self._schedule_retry(context, day, results, pattern)
-        self._record_results(context, day, site_names, results)
-        if retry and day != today:
-            # A post-midnight operation belongs to the new site's calendar day too.
-            self._record_results(context, today, site_names, results)
-        for mode in ("login", "sign"):
-            await self._notify_site_results(context, [
-                row for row in results if row["mode"] == mode
-                and not row.get("retry_at") and not row.get("deferred_by_login")
-            ])
-        return {
-            "site_count": len(results),
-            "skipped_count": skipped_count,
-            "updated_count": sum(1 for row in results if row.get("ok")),
-            "results": results,
-        }
+        return results, skipped_count
 
     @staticmethod
     def _record_results(context, today, site_names, batch):

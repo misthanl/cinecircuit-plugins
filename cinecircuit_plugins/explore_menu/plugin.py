@@ -28,7 +28,7 @@ from .settings import CATEGORIES, PLATFORMS
 from .titles import annotate
 
 
-_locks = WeakValueDictionary()
+_locks: WeakValueDictionary[tuple[asyncio.AbstractEventLoop, int, str], asyncio.Lock] = WeakValueDictionary()
 
 
 def request_lock(context, key):
@@ -138,19 +138,7 @@ class ExploreMenuPlugin(PluginBase):
         item = request.payload.get("item")
         if not isinstance(item, dict) or item.get("source_key") != f"plugin:{self.manifest.id}:{source}":
             raise ValueError("媒体来源无效")
-        try:
-            async with asyncio.timeout(54):
-                key = "channel-match:v1:" + hashlib.sha256(json.dumps(
-                    [source, kind, item], sort_keys=True, default=str).encode()).hexdigest()
-                async with request_lock(context, key):
-                    saved = getattr(context, "state", {}).get(key, {})
-                    matched = saved.get("data") if time.time() - saved.get("time", 0) < 3600 else None
-                    if not matched:
-                        matched = await resolve(context, item, kind)
-                        if hasattr(context, "state") and matched and not matched.get("identity_warnings") and matched.get("resolution_method") == "catalog_metadata_match":
-                            remember(context, key, {"time": time.time(), "data": matched}, 3600)
-        except TimeoutError:
-            matched = None
+        matched = await self._resolve_cached(context, source, kind, item)
         if not matched:
             return response([], 1, "未能唯一匹配 TMDB 作品，请在媒体搜索中确认后订阅", mode="unmatched")
         # Retain the platform presentation, but only use a confirmed canonical identity for actions.
@@ -170,6 +158,24 @@ class ExploreMenuPlugin(PluginBase):
         resolved["identity_pending"] = False
         resolved["media_identity"] = {"source": matched["source_key"], "id": matched["source_id"]}
         return response([resolved], 1, "已匹配 TMDB 媒体身份")
+
+    @staticmethod
+    async def _resolve_cached(context, source, kind, item):
+        try:
+            async with asyncio.timeout(54):
+                key = "channel-match:v1:" + hashlib.sha256(json.dumps(
+                    [source, kind, item], sort_keys=True, default=str).encode()).hexdigest()
+                async with request_lock(context, key):
+                    saved = getattr(context, "state", {}).get(key, {})
+                    matched = saved.get("data") if time.time() - saved.get("time", 0) < 3600 else None
+                    if not matched:
+                        matched = await resolve(context, item, kind)
+                        if hasattr(context, "state") and matched and not matched.get("identity_warnings") and matched.get("resolution_method") == "catalog_metadata_match":
+                            remember(context, key, {"time": time.time(), "data": matched}, 3600)
+        except TimeoutError:
+            matched = None
+        return matched
+
 
     async def _catalog(self, context, source, kind, page, filters):
         signature = hashlib.sha256(json.dumps([source, kind, filters], sort_keys=True).encode()).hexdigest()

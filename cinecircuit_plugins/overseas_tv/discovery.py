@@ -1,5 +1,6 @@
 """Bounded discovery; each season is checked against its own premiere date."""
 
+from typing import Any
 from datetime import date, timedelta
 
 from .config import PLATFORMS
@@ -32,17 +33,23 @@ def query_filters(config, network, today):
     return filters
 
 
-def candidates(detail, config, today, platform):
-    lower, upper = date_window(config, today)
+def _rating_rejection(detail, config):
     votes = int(detail.get("vote_count") or 0)
     rating = float(detail.get("rating") or 0)
     if rating > 0 and rating < float(config["min_rating"]):
-        return [], "低于最低评分"
+        return "低于最低评分"
     if votes < int(config["min_votes"]):
         if not config["allow_unrated"]:
-            return [], "评价人数不足"
+            return "评价人数不足"
     elif float(detail.get("rating") or 0) < float(config["min_rating"]):
-        return [], "低于最低评分"
+        return "低于最低评分"
+    return ""
+
+
+def candidates(detail, config, today, platform):
+    lower, upper = date_window(config, today)
+    if rejection := _rating_rejection(detail, config):
+        return [], rejection
     source_id = str(detail.get("tmdb_id") or detail.get("source_id") or "")
     if not source_id.isdigit():
         raise ValueError("TMDB 媒体身份不完整")
@@ -115,8 +122,21 @@ async def platform_pages(context, config, today, network, limit):
             break
 
 
+def _merge_platform_rows(rows, label, seen, fresh):
+    for row in rows:
+        source_id = str(row.get("source_id") or row.get("tmdb_id") or row.get("media_id") or "")
+        if not source_id.isdigit():
+            continue
+        if source_id not in seen:
+            seen[source_id] = {"title": row.get("title"), "platforms": []}
+            fresh.append(source_id)
+        labels = seen[source_id]["platforms"]
+        if label not in labels:
+            labels.append(label)
+
+
 async def discover(context, config, today, errors=None):
-    seen = {}
+    seen: dict[str, dict[str, Any]] = {}
     succeeded = False
     streams = [(label, platform_pages(context, config, today, network, int(config[f"{key}_num"])))
                for key, label, network in PLATFORMS if config[f"{key}_enabled"]]
@@ -124,7 +144,7 @@ async def discover(context, config, today, errors=None):
     # only when the consumer still needs more candidates.
     while streams:
         active = []
-        fresh = []
+        fresh: list[str] = []
         for label, stream in streams:
             try:
                 rows = await anext(stream)
@@ -138,16 +158,7 @@ async def discover(context, config, today, errors=None):
                 continue
             succeeded = True
             active.append((label, stream))
-            for row in rows:
-                source_id = str(row.get("source_id") or row.get("tmdb_id") or row.get("media_id") or "")
-                if not source_id.isdigit():
-                    continue
-                if source_id not in seen:
-                    seen[source_id] = {"title": row.get("title"), "platforms": []}
-                    fresh.append(source_id)
-                labels = seen[source_id]["platforms"]
-                if label not in labels:
-                    labels.append(label)
+            _merge_platform_rows(rows, label, seen, fresh)
         streams = active
         for source_id in fresh:
             card = seen[source_id]

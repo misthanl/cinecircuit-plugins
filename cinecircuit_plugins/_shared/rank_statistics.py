@@ -188,7 +188,7 @@ class RunCache:
         import json
         if not self.changed or not self.state or not hasattr(self.state, "set"):
             return
-        data = {}
+        data: dict[str, list[Any]] = {}
         remaining = 175000
         for key, row in reversed(list(self.rows.items())):
             size = len(json.dumps([key, row]).encode()) + 4
@@ -204,7 +204,7 @@ def processed_batch(items, keys):
     if not callable(lookup):
         return None
     values = list(dict.fromkeys(keys))
-    known = set()
+    known: set[str] = set()
     for start in range(0, len(values), 500):
         rows = lookup(values[start:start + 500])
         if not isinstance(rows, (list, set, tuple)):

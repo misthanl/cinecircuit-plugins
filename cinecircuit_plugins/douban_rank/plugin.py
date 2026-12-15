@@ -149,21 +149,14 @@ class DoubanWatchlistPlugin(PluginBase):
         return result
 
     async def _run(self, context: PluginContext, actions: list[dict[str, Any]]) -> dict[str, Any]:
-        if context.config.get("clear") is True:
-            clear_once = getattr(context.items, "clear_once", None)
-            if not callable(clear_once):
-                raise RuntimeError("当前主程序不支持历史清理，请先更新主程序")
-            cleared = clear_once("clear")
-            context.config["clear"] = False
-            if cleared is not None:
-                save_run_snapshot(getattr(context, "state", None), [], "running", reset=True)
+        self._clear_before_refresh(context)
         selected = self._list(context.config.get("ranks", ["movie-real-time", "tv-hot"]))
         minimum = self._rating(context.config.get("vote"))
         candidates: dict[str, dict[str, Any]] = {}
         rank_map = {key: (label, media_type, sort) for key, label, media_type, sort in RANK_OPTIONS}
         sources = [rank for rank in dict.fromkeys(selected) if rank in rank_map]
         ratings = RunCache(context, "board-ratings-v1", ttl_seconds=3600)
-        seen = {}
+        seen: dict[str, dict[str, Any] | None] = {}
         for start in range(0, len(sources), 2):
             group = sources[start:start+2]
             results = await asyncio.gather(*(
@@ -193,6 +186,18 @@ class DoubanWatchlistPlugin(PluginBase):
             "candidates": list(candidates.values()),
             "actions": actions,
         }
+
+    @staticmethod
+    def _clear_before_refresh(context: PluginContext) -> None:
+        if context.config.get("clear") is True:
+            clear_once = getattr(context.items, "clear_once", None)
+            if not callable(clear_once):
+                raise RuntimeError("当前主程序不支持历史清理，请先更新主程序")
+            cleared = clear_once("clear")
+            context.config["clear"] = False
+            if cleared is not None:
+                save_run_snapshot(getattr(context, "state", None), [], "running", reset=True)
+
 
     async def _collect_rank(
         self,

@@ -45,7 +45,7 @@ async def matched_batches(prepared, items, build):
 
 
 def from_batch(batch, items, lookup):
-    keys = []
+    keys: list[str] = []
     for row, candidate in batch:
         if isinstance(candidate, dict) and candidate:
             keys.extend((item_key(candidate), f"maoyan:{candidate['media_type']}:{row['title']}"))

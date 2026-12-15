@@ -66,14 +66,8 @@ class MaoyanWatchlistPlugin(PluginBase):
         save_run_snapshot(state, actions, "completed")
         return result
 
-    async def _run(self, context: PluginContext, actions: list[dict[str, Any]]) -> dict[str, Any]:
-        config = normalized(context.config)
-        selected = ["movie"] if config["movie_enabled"] else []
-        active = any(config.get(f"{key}_enabled") and any(
-            key != "mg" or category != "documentary" for category in config["platform_types"]
-        ) for key in ("tx", "iqy", "mg", "yk"))
-        if not selected and not active:
-            raise ValueError("请开启电影票房榜，或选择媒体分类及支持该分类的平台")
+    @staticmethod
+    def _clear_before_refresh(context, config):
         if config.get("clear") is True:
             clear_once = getattr(context.items, "clear_once", None)
             if not callable(clear_once):
@@ -84,6 +78,17 @@ class MaoyanWatchlistPlugin(PluginBase):
             if cleared is not None:
                 save_run_snapshot(getattr(context, "state", None), [], "running", reset=True)
                 context.logger.info("已清理 %s 条榜单处理记录，已有订阅保留", cleared)
+
+
+    async def _run(self, context: PluginContext, actions: list[dict[str, Any]]) -> dict[str, Any]:
+        config = normalized(context.config)
+        selected = ["movie"] if config["movie_enabled"] else []
+        active = any(config.get(f"{key}_enabled") and any(
+            key != "mg" or category != "documentary" for category in config["platform_types"]
+        ) for key in ("tx", "iqy", "mg", "yk"))
+        if not selected and not active:
+            raise ValueError("请开启电影票房榜，或选择媒体分类及支持该分类的平台")
+        self._clear_before_refresh(context, config)
         async with http_client(timeout=25, follow_redirects=True) as transport, BoardClient(transport) as client:
             board_date = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
             with stage_timing(context, "movie_boards"):
@@ -94,7 +99,7 @@ class MaoyanWatchlistPlugin(PluginBase):
             context.logger.warning("%s；其余榜单继续处理，下次重试", error)
         if client.errors and not client.succeeded:
             raise BoardRequestError("所选榜单全部获取失败：" + "；".join(client.errors))
-        groups = {"movie": [], "tv": [], "mixed": []}
+        groups: dict[str, list[dict[str, Any]]] = {"movie": [], "tv": [], "mixed": []}
         for item in platform_rows:
             if item["media_type"] in groups:
                 groups[item["media_type"]].append(item)

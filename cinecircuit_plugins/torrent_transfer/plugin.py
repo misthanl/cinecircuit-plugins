@@ -74,7 +74,7 @@ class TorrentTransferPlugin(PluginBase):
         if not source_id or not target_id or source_id == target_id:
             raise ValueError("请选择不同的源下载器和目标下载器")
         result: dict[str, Any] = {"status": "completed", "added": 0, "skipped": 0, "failed": 0}
-        candidates = {}
+        candidates: dict[str, dict[str, Any]] = {}
         for source in await inventory(sdk, source_id):
             if self.selected(source, config):
                 key = key_for(source_id, source["hash"], source["added_on"], target_id)

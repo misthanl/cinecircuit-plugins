@@ -15,8 +15,9 @@ from app.modules.plugins.contracts import (
 )
 from app.modules.plugins.runtime_services import http_client
 
-from .download_policy import DOWNLOAD_TIMEOUT_SECONDS, PREVIEW_API_TIMEOUT_SECONDS
 from .automatic_download import save_candidates
+from .event_subtitles import search_and_save_event_subtitle
+from .download_policy import DOWNLOAD_TIMEOUT_SECONDS, PREVIEW_API_TIMEOUT_SECONDS
 from .sidecar_naming import sidecar_metadata
 from .event_search import catalog_identity, event_identities
 from .identity import (
@@ -83,7 +84,7 @@ class SubtitleWorkspacePlugin(PluginBase):
             use_application_proxy=bool(context.config.get("online_use_proxy")),
         ) as client:
             service = self._online_service(client, context.config, getattr(context, "media_files", None))
-            unique = {}
+            unique: dict[str, MediaIdentity | None] = {}
             for identity in identities:
                 key = media_path_key(identity.media_path)
                 if key not in unique:
@@ -127,61 +128,8 @@ class SubtitleWorkspacePlugin(PluginBase):
             "details": [],
             "errors": [],
         }
-        candidate_count = eligible_count = 0
-        source_errors: list[dict[str, Any]] = []
-        inventory = {}
-        deferred = []
-        seen = set()
-
-        finished = False
-
-        release = self._release_profile(identity.media_path)
-
-        def rank(item):
-            return self._candidate_rank(item, identity, context.config, release)
-
-        async def attempt_one(item):
-            attempt = await save_candidates(
-                context, target, [item], downloader=service.download, inventory_cache=inventory
-            )
-            self._merge_event_attempt(outcome, attempt)
-            if attempt.get("saved"):
-                outcome.pop("reason", None)
-                return True
-            return attempt.get("reason") in {"already_exists", "media_path_unavailable"} or (
-                not attempt.get("failed") and not attempt.get("skipped")
-            )
-
-        async for report in service.search_sequential(requests):
-            candidate_count += len(report.candidates)
-            source_errors.extend(self._error_dict(item) for item in report.errors)
-            candidates = []
-            for item in report.candidates:
-                key = (item.provider, getattr(item, "result_id", "") or getattr(item, "title", ""))
-                if key in seen or not item.downloadable or item.score < threshold or not getattr(item, "matched", True):
-                    continue
-                if self._identity_conflict(item, identity):
-                    continue
-                seen.add(key)
-                candidates.append(item)
-            ranked = [(rank(item), item) for item in candidates]
-            ranked.sort(key=lambda pair: pair[0], reverse=True)
-            eligible_count += len(ranked)
-            for rating, item in ranked[:3]:
-                if rating[0] < 2 and item.score < 90:
-                    deferred.append((rating, item))
-                    continue
-                if await attempt_one(item):
-                    finished = True
-                    break
-            if finished:
-                break
-        if not finished:
-            for _, item in sorted(deferred, key=lambda pair: pair[0], reverse=True):
-                if await attempt_one(item):
-                    break
-        return self._event_outcome(
-            identity, outcome, candidate_count, eligible_count, source_errors
+        return await search_and_save_event_subtitle(
+            self, context, service, identity, target, requests, threshold, outcome, save_candidates
         )
 
     @staticmethod
@@ -216,7 +164,7 @@ class SubtitleWorkspacePlugin(PluginBase):
     def _candidate_rank(item, identity, config=None, release=None):
         data = getattr(item, "metadata", {}) or {}
         proof = data.get("identity_match") or {}
-        exact = isinstance(proof, dict) and proof.get("kind") in {"tmdb_id", "imdb_id", "douban_id"} and getattr(identity, proof["kind"], "")
+        exact = isinstance(proof, dict) and proof.get("kind") in {"tmdb_id", "imdb_id", "douban_id"} and bool(getattr(identity, proof["kind"], ""))
         priority = 3 if data.get("file_match") else 2 if exact or getattr(item, "episode", None) else 1
         from .subtitle_priority import priority as language_priority
         from .online_sources.base import infer_subtitle_language

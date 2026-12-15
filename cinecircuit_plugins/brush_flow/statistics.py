@@ -1,5 +1,7 @@
 """Plugin-owned transfer observations and execution history, using SDK gateways."""
 
+from typing import Any
+
 from hashlib import sha256
 from math import isfinite
 from time import time
@@ -90,7 +92,7 @@ def record_execution(
 
 
 def records(context):
-    rows = []
+    rows: list[dict[str, Any]] = []
     read = getattr(context.items, "active_page", None)
     if callable(read):
         while True:
@@ -179,6 +181,35 @@ async def _observe(context, record, row, current, saved=None):
     _add_counters(row, counters or {})
 
 
+def _read_counters(group, current, scope, read, rows):
+    merge = getattr(scope, "merge_counters", None)
+    updates = {}
+    keys = []
+    for item in group:
+        receipt = item.get("result") or {}
+        key = identity(receipt)
+        task = current.get((str(receipt.get("downloader_id")), str(receipt.get("hash")).casefold()))
+        if (callable(merge) and item.get("status") in {"added", "paused"} and task
+                and receipt.get("ownership_verified") and _verified(receipt, task)):
+            updates[key] = {"uploaded": number(task.get("uploaded_bytes")), "downloaded": number(task.get("downloaded"))}
+        else:
+            keys.append(key)
+    counters = read(keys) if keys else {}
+    if updates:
+        persisted = None
+        if callable(merge):
+            try:
+                persisted = merge(updates)
+            except Exception:
+                pass
+        if persisted is None:
+            persisted = read(list(updates))
+            for item_row in rows.values():
+                item_row["available"] = False
+        counters.update(persisted)
+    return counters
+
+
 async def build_statistics(context, tasks, *, live=True):
     available = live
     try:
@@ -197,30 +228,10 @@ async def build_statistics(context, tasks, *, live=True):
     scope = ledger(context)
     read = getattr(scope, "get_many", None)
     history_rows = records(context)
-    counters = {}
+    counters: dict[str, Any] = {}
     for i, record in enumerate(history_rows):
         if i % 20 == 0 and callable(read):
-            group = history_rows[i:i+20]
-            merge = getattr(scope, "merge_counters", None)
-            updates = {}
-            keys = []
-            for item in group:
-                receipt = item.get("result") or {}
-                key = identity(receipt)
-                task = current.get((str(receipt.get("downloader_id")), str(receipt.get("hash")).casefold()))
-                if (callable(merge) and item.get("status") in {"added", "paused"} and task
-                        and receipt.get("ownership_verified") and _verified(receipt, task)):
-                    updates[key] = {"uploaded": number(task.get("uploaded_bytes")), "downloaded": number(task.get("downloaded"))}
-                else:
-                    keys.append(key)
-            counters = read(keys) if keys else {}
-            if updates:
-                try:
-                    counters.update(merge(updates))
-                except Exception:
-                    counters.update(read(list(updates)))
-                    for item_row in rows.values():
-                        item_row["available"] = False
+            counters = _read_counters(history_rows[i:i + 20], current, scope, read, rows)
         receipt = record.get("result") or {}
         task_id = str(receipt.get("brush_task_id") or "")
         if not receipt.get("ownership_verified") or not all(

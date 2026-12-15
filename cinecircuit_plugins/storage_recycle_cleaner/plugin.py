@@ -63,7 +63,7 @@ class StorageRecycleCleanerPlugin(PluginBase):
             context.logger.warning("回收站清理未确认成功，请核实后再操作")
             raise
         finally:
-            if lease:
+            if state is not None and lease:
                 try:
                     state.delete(key, expected_version=lease["version"])
                 except PluginStateConflict:

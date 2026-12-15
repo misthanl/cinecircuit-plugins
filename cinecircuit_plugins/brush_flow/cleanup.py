@@ -77,14 +77,31 @@ async def _check_downloads(context: Any, rules: list[dict[str, Any]], snapshot=N
         return {**summary, "status": "unsupported", "errors": ["请更新主程序以安全检查刷流任务"]}
     active = {str(rule["id"]): rule for rule in rules if rule.get("enabled", True)}
     current = await tagged_downloads(context)
-    seen: set[tuple[str, str]] = set()
     records = added_records(context)
     if snapshot is not None:
         snapshot.update(tasks=current, records=records)
+    await _check_owned_records(context, active, current, records, summary, snapshot is not None)
+    return summary
+
+
+async def _check_missing(context, record, receipt, pair, rule, summary):
+    present = getattr(context.downloads, "generation_present", None)
+    if not callable(present):
+        return
+    try:
+        if not await present(*pair, added_on=receipt.get("task_added_on")):
+            context.items.record(record["item_key"], "missing", payload=record.get("payload"), result=receipt)
+            record["status"] = "missing"
+    except Exception:
+        summary["errors"].append({"task_id": rule["id"], "error": "无法核对任务状态"})
+
+
+async def _check_owned_records(context, active, current, records, summary, capture_only_if_safe):
+    seen: set[tuple[str, str]] = set()
     merge = getattr(statistics.ledger(context), "merge_counters", None)
-    counters = {}
+    counters: dict[str, Any] = {}
     def save_counters():
-        if counters:
+        if counters and callable(merge):
             try:
                 merge(counters)
             except Exception:
@@ -99,37 +116,41 @@ async def _check_downloads(context: Any, rules: list[dict[str, Any]], snapshot=N
             summary["skipped"] += 1
             continue
         candidate = current.get((pair[0], pair[1].casefold()))
-        if candidate is None and callable(getattr(context.downloads, "generation_present", None)):
-            try:
-                if not await context.downloads.generation_present(*pair, added_on=receipt.get("task_added_on")):
-                    context.items.record(record["item_key"], "missing", payload=record.get("payload"), result=receipt)
-                    record["status"] = "missing"
-            except Exception:
-                summary["errors"].append({"task_id": rule["id"], "error": "无法核对任务状态"})
+        if candidate is None:
+            await _check_missing(context, record, receipt, pair, rule, summary)
         if candidate is None or not same_generation(receipt, candidate):
             summary["skipped"] += 1
             continue
         seen.add(pair)
         if not configured(rule):
             continue
-        try:
-            if snapshot is not None and not eligible(rule, candidate, record.get("payload") or {}):
-                if callable(merge):
-                    counters[statistics.identity(receipt)] = {
-                        "uploaded": statistics.number(candidate.get("uploaded_bytes")),
-                        "downloaded": statistics.number(candidate.get("downloaded")),
-                    }
-                    if len(counters) >= 20:
-                        save_counters()
-                else:
-                    statistics.capture(context, receipt, candidate)
-                continue
-            await check_record(context, record, receipt, rule, pair, summary)
-        except Exception as error:
-            summary["errors"].append({"task_id": rule["id"], "error": str(error)})
-            record_cleanup(summary, rule["id"], "failed")
+        await _check_cleanup_candidate(
+            context, record, receipt, rule, pair, summary, candidate, capture_only_if_safe,
+            merge, counters, save_counters,
+        )
     save_counters()
-    return summary
+
+
+async def _check_cleanup_candidate(
+    context, record, receipt, rule, pair, summary, candidate, capture_only_if_safe,
+    merge, counters, save_counters,
+):
+    try:
+        if capture_only_if_safe and not eligible(rule, candidate, record.get("payload") or {}):
+            if callable(merge):
+                counters[statistics.identity(receipt)] = {
+                    "uploaded": statistics.number(candidate.get("uploaded_bytes")),
+                    "downloaded": statistics.number(candidate.get("downloaded")),
+                }
+                if len(counters) >= 20:
+                    save_counters()
+            else:
+                statistics.capture(context, receipt, candidate)
+            return
+        await check_record(context, record, receipt, rule, pair, summary)
+    except Exception as error:
+        summary["errors"].append({"task_id": rule["id"], "error": str(error)})
+        record_cleanup(summary, rule["id"], "failed")
 
 
 async def check_record(
@@ -163,6 +184,16 @@ async def check_record(
         logger.warning("Brush-flow statistics capture failed; cleanup will continue")
     if not eligible(rule, task, record.get("payload") or {}):
         return
+    status = await _apply_cleanup(context, receipt, rule, pair, task)
+    context.items.record(key, status, payload=record.get("payload"), result=receipt)
+    record["status"] = status
+    summary[status] += 1
+    if status == "deleted" or not task.get("paused"):
+        record_cleanup(summary, rule["id"], status)
+    statistics.record_execution(context, rule, cleaned=1, reason="已清理" if status == "deleted" else "已暂停")
+
+
+async def _apply_cleanup(context, receipt, rule, pair, task):
     guard = getattr(context.downloads, "guarded_brush_action", None)
     if callable(guard):
         status = "deleted" if rule.get("delete_task", False) else "paused"
@@ -182,12 +213,7 @@ async def check_record(
         if not task.get("paused"):
             await context.downloads.pause(*pair)
         status = "paused"
-    context.items.record(key, status, payload=record.get("payload"), result=receipt)
-    record["status"] = status
-    summary[status] += 1
-    if status == "deleted" or not task.get("paused"):
-        record_cleanup(summary, rule["id"], status)
-    statistics.record_execution(context, rule, cleaned=1, reason="已清理" if status == "deleted" else "已暂停")
+    return status
 
 
 async def check_downloads(context: Any, rules: list[dict[str, Any]], snapshot=None) -> dict[str, Any]:

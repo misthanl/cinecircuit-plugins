@@ -91,17 +91,22 @@ async def match_identity(context: Any, row: dict, cache: dict):
         if selected is not None:
             cache[key] = selected
         return selected
+    selected = await _select_dated_identity(context, row, candidates)
+    if selected is not None:
+        cache[key] = selected
+    return selected
+
+
+async def _select_dated_identity(context, row, candidates):
     hint = release_hint(row)
     dated = [(item, detail_dates(item)) for item in candidates]
     # A unique matching date on fully dated search cards needs no detail calls.
     if hint and all(dates for _, dates in dated):
         exact = [item for item, dates in dated if hint in dates]
         if len(exact) == 1:
-            cache[key] = exact[0]
             return exact[0]
     matches, dated_candidates = await _dated_candidates(context, row, candidates)
     if len(matches) == 1:
-        cache[key] = matches[0]
         return matches[0]
     # A year alone can distinguish remakes, but cannot order two releases within that year.
     years = [(int(str(item["year"])), item) for item, dates in dated
@@ -111,13 +116,11 @@ async def match_identity(context: Any, row: dict, cache: dict):
         newest_year = max(value for value, _ in years)
         latest = [item for value, item in years if value == newest_year]
         if len(latest) == 1 and all(value.year < newest_year for value, _ in dated_candidates):
-            cache[key] = latest[0]
             return latest[0]
     if dated_candidates:
         # TMDB search order is the final deterministic tie-breaker for equally recent remakes.
         newest = max(value for value, _candidate in dated_candidates)
         selected = next(candidate for value, candidate in dated_candidates if value == newest)
-        cache[key] = selected
         return selected
     return None
 
