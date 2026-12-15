@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { pluginErrorText } from "../_shared/request-feedback";
 import LoadingState from "../_shared/LoadingState.vue";
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import type { Component } from "vue";
 import type { CineCircuitPluginSdk, PluginContributionContext } from "@cinecircuit/plugin-sdk";
 
 interface RunResult {
+  gaps?: { media: string; name: string; role: string; reason: string }[];
+  translation_batches?: number;
+  translation_unavailable?: boolean;
   scanned_media?: number;
   scanned_people?: number;
   updated_profiles?: number;
@@ -117,7 +120,8 @@ async function load(): Promise<void> {
   try {
     const payload = await props.request<RunResponse>("/plugins/cast-profile-enricher/runs?limit=1");
     latest.value = payload.items?.[0] || null;
-    progress.value = await props.request<Progress>("/plugins/cast-profile-enricher/api/progress");
+    progress.value = ["running", "pending"].includes(latest.value?.status || "")
+      ? await props.request<Progress>("/plugins/cast-profile-enricher/api/progress") : {};
   } catch (reason: unknown) {
     error.value = pluginErrorText(reason, "统计数据加载失败");
   } finally {
@@ -125,9 +129,25 @@ async function load(): Promise<void> {
   }
 }
 
-let poll: ReturnType<typeof setInterval> | undefined;
-onMounted(() => { void load(); poll = setInterval(() => void load(), 5000); });
-function stopPolling(): void { clearInterval(poll); }
+let poll: ReturnType<typeof setTimeout> | undefined;
+let disposed = false;
+async function refreshVisible(): Promise<void> {
+  clearTimeout(poll);
+  if (disposed || document.hidden) return;
+  await load();
+  clearTimeout(poll);
+  if (!disposed && !document.hidden) poll = setTimeout(refreshVisible, running.value ? 5000 : 60000);
+}
+onMounted(() => {
+  document.addEventListener("visibilitychange", refreshVisible);
+  void refreshVisible();
+});
+function stopPolling(): void {
+  disposed = true;
+  clearTimeout(poll);
+  document.removeEventListener("visibilitychange", refreshVisible);
+}
+onUnmounted(stopPolling);
 </script>
 
 <template>
@@ -156,6 +176,14 @@ function stopPolling(): void { clearInterval(poll); }
               <time>{{ localTime(latest?.finished_at || latest?.started_at) }}</time>
             </div>
             <p>{{ summary }}</p>
+            <p v-if="result.translation_unavailable">AI 翻译暂不可用，已保留原角色。</p>
+            <p v-if="result.translation_batches">AI 翻译请求 {{ result.translation_batches }} 批</p>
+            <details v-if="result.gaps?.length">
+              <summary>未完善的角色（最多展示 30 条）</summary>
+              <p v-for="(gap, index) in result.gaps" :key="index">
+                {{ gap.media }} · {{ gap.name }} · {{ gap.role || '未标注角色' }} · {{ gap.reason }}
+              </p>
+            </details>
             <p v-if="running" role="status">正在处理：{{ progress.current_media?.join('、') || '准备扫描' }} · 来源 {{ progress.source || '媒体服务器' }} · 已用时 {{ Math.floor(count(progress.elapsed_seconds) / 60) }} 分钟</p>
             <div class="cast-result-bar" aria-hidden="true">
               <span

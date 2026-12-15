@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.modules.plugins.contracts import (
     PluginApiRequest,
     PluginBase,
     PluginContext,
+    PluginEvent,
     PluginManifest,
 )
 from app.modules.plugins.permissions import PluginPermission
@@ -37,6 +38,7 @@ class SiteCheckinPlugin(PluginBase):
             "statistics_page",
             "site_automation",
         ),
+        events=("auto-signin.retry",),
         schedule_seconds=24 * 60 * 60,
         frontend_module="frontend.js",
         config_schema={
@@ -82,7 +84,7 @@ class SiteCheckinPlugin(PluginBase):
                     "input_type": "text",
                     "label": "重试关键词",
                     "default": "超时|timeout|连接|connection|503|502",
-                    "placeholder": "支持正则表达式，命中才重签",
+                    "placeholder": "匹配后 60 分钟重试一次，留空关闭",
                 },
                 {
                     "key": "login_sites",
@@ -105,6 +107,14 @@ class SiteCheckinPlugin(PluginBase):
     )
 
     async def run(self, context: PluginContext) -> dict[str, Any]:
+        return await self._run(context, None)
+
+    async def on_event(self, event: PluginEvent, context: PluginContext) -> dict[str, Any]:
+        if event.type not in self.manifest.events or not event.data.get("retry_at"):
+            return {}
+        return await self._run(context, event.data)
+
+    async def _run(self, context, retry):
         if not bool(context.config.get("enabled", True)):
             return {
                 "status": "disabled",
@@ -115,29 +125,86 @@ class SiteCheckinPlugin(PluginBase):
         site_ids = self._list(context.config.get("sign_sites"))
         login_ids = self._list(context.config.get("login_sites"))
         semaphore = asyncio.Semaphore(min(20, max(1, int(context.config.get("queue_cnt") or 5))))
-        site_names = await self._site_names(context)
+        try:
+            inventory = await context.sites.configurations()
+        except (AttributeError, KeyError, RuntimeError, ValueError):
+            inventory = {}
+        site_names = {
+            str(item["id"]): str(item.get("name") or item["id"])
+            for item in inventory.get("items", [])
+            if item.get("id")
+        }
+        unavailable = self._unavailable_sign_sites(inventory)
+        login_ids = self._login_ids(inventory, login_ids, site_ids)
+        enabled = {str(x["id"]) for x in inventory.get("items", []) if x.get("enabled", True)}
         results: list[dict[str, Any]] = []
         today = datetime.now().astimezone().date().isoformat()
+        day = retry["day"] if retry else today
         skipped_count = 0
+        blocked = {}
+        pattern = str(context.config.get("retry_keyword") or "").strip()
+        if retry:
+            # Only execute the original failed operations still selected by the user.
+            selections = {"login": login_ids, "sign": site_ids}
+            work = {"login": [], "sign": []}
+            for mode, site_id in retry["entries"]:
+                saved = self._saved(context, day, mode, site_id)
+                if saved.get("retry_at") != retry["retry_at"] or saved.get("ok"):
+                    continue
+                if (site_id not in selections[mode] or site_id not in enabled
+                        or (mode == "sign" and site_id in unavailable)
+                        or not self._retryable(saved, pattern)
+                        or (day != today and self._saved(context, today, mode, site_id))):
+                    row = dict(saved, status="cancelled", message="已取消重试")
+                    row.pop("retry_at")
+                    self._record_results(context, day, site_names, [row])
+                    continue
+                if site_id not in work[mode]:
+                    work[mode].append(site_id)
+            login_ids, site_ids = work["login"], work["sign"]
         for mode, selected_ids in (("login", login_ids), ("sign", site_ids)):
-            pending_ids = [
-                site_id
-                for site_id in selected_ids
-                if not self._completed_today(context, today, mode, site_id)
-            ]
-            skipped_count += len(selected_ids) - len(pending_ids)
-            batch = list(
-                await asyncio.gather(
-                    *(
-                        self._execute_site(context, semaphore, site_id, mode)
-                        for site_id in pending_ids
-                    )
-                )
-            )
-            batch = await self._retry_failed_sites(context, semaphore, batch)
-            self._record_results(context, today, site_names, batch)
-            await self._notify_site_results(context, batch)
+            pending_ids = []
+            for site_id in dict.fromkeys(selected_ids):
+                if not retry:
+                    if (mode == "sign" and site_id in unavailable) or (
+                        "items" in inventory and site_id not in enabled
+                    ):
+                        skipped_count += 1
+                        continue
+                    saved = self._saved(context, day, mode, site_id)
+                    if saved.get("ok") or saved.get("retry_at") or saved.get("retry_count"):
+                        skipped_count += 1
+                        continue
+                pending_ids.append(site_id)
+            batch = await asyncio.gather(*(
+                self._execute_site(context, semaphore, site_id, mode)
+                for site_id in pending_ids if site_id not in blocked
+            ))
+            if mode == "login":
+                blocked = {
+                    row["site_id"]: row for row in batch
+                    if self._retryable(row, pattern)
+                    and re.search(r"\b50[234]\b|超时|timeout|连接|connection", str(row.get("message") or ""), re.I)
+                }
+            else:
+                batch.extend(dict(blocked[key], mode="sign", deferred_by_login=True)
+                             for key in pending_ids if key in blocked)
             results.extend(batch)
+
+        if retry:
+            for row in results:
+                row["retry_count"] = 1
+        else:
+            self._schedule_retry(context, day, results, pattern)
+        self._record_results(context, day, site_names, results)
+        if retry and day != today:
+            # A post-midnight operation belongs to the new site's calendar day too.
+            self._record_results(context, today, site_names, results)
+        for mode in ("login", "sign"):
+            await self._notify_site_results(context, [
+                row for row in results if row["mode"] == mode
+                and not row.get("retry_at") and not row.get("deferred_by_login")
+            ])
         return {
             "site_count": len(results),
             "skipped_count": skipped_count,
@@ -154,8 +221,10 @@ class SiteCheckinPlugin(PluginBase):
             # view can render an actual seven-day history matrix.
             context.items.record(
                 f"{today}:{row['mode']}:{row['site_id']}",
-                "signed" if row.get("ok") else "failed",
+                "cancelled" if row.get("status") == "cancelled" else
+                "pending" if row.get("retry_at") else "signed" if row.get("ok") else "failed",
                 payload={
+                    "day": today,
                     "site_id": row["site_id"],
                     "site_name": row["site_name"],
                     "mode": row["mode"],
@@ -164,13 +233,12 @@ class SiteCheckinPlugin(PluginBase):
             )
 
     @staticmethod
-    def _completed_today(context: PluginContext, today: str, mode: str, site_id: str) -> bool:
+    def _saved(context: PluginContext, today: str, mode: str, site_id: str) -> dict:
         getter = getattr(context.items, "get", None)
         saved = getter(f"{today}:{mode}:{site_id}") if callable(getter) else None
         if not isinstance(saved, dict):
-            return False
-        result = saved.get("result") or {}
-        return saved.get("status") == "signed" or result.get("ok") is True
+            return {}
+        return saved.get("result") or {"ok": saved.get("status") == "signed"}
 
     @staticmethod
     async def _execute_site(
@@ -188,57 +256,45 @@ class SiteCheckinPlugin(PluginBase):
                 )
             except Exception as error:
                 result = {"ok": False, "status": "failed", "message": str(error)}
-            return {"site_id": site_id, "mode": mode, **result}
-
-    async def _retry_failed_sites(
-        self,
-        context: PluginContext,
-        semaphore: asyncio.Semaphore,
-        results: list[dict[str, Any]],
-    ) -> list[dict[str, Any]]:
-        retry_pattern = str(context.config.get("retry_keyword") or "").strip()
-        today = datetime.now().astimezone().date().isoformat()
-        retry_state = self._daily_retry_state(context, today)
-        retried_keys = set(retry_state["keys"])
-        retry_rows = [
-            row
-            for row in results
-            if not row.get("ok")
-            and retry_pattern
-            and re.search(retry_pattern, str(row.get("message") or ""), re.I)
-            and f"{row['mode']}:{row['site_id']}" not in retried_keys
-        ]
-        if retry_rows:
-            retried_keys.update(f"{row['mode']}:{row['site_id']}" for row in retry_rows)
-            state = getattr(context, "state", None)
-            if state is not None:
-                state.set(
-                    "daily_keyword_retries",
-                    {"day": today, "keys": sorted(retried_keys)},
-                )
-            replacements = await asyncio.gather(
-                *(
-                    self._execute_site(
-                        context,
-                        semaphore,
-                        str(row["site_id"]),
-                        str(row["mode"]),
-                    )
-                    for row in retry_rows
-                )
-            )
-            by_key = {(str(row["site_id"]), str(row["mode"])): row for row in replacements}
-            results = [by_key.get((str(row["site_id"]), str(row["mode"])), row) for row in results]
-        return results
+            return {**result, "site_id": site_id, "mode": mode}
 
     @staticmethod
-    def _daily_retry_state(context: PluginContext, today: str) -> dict[str, Any]:
-        state = getattr(context, "state", None)
-        saved = state.get("daily_keyword_retries", {}) if state is not None else {}
-        if not isinstance(saved, dict) or saved.get("day") != today:
-            return {"day": today, "keys": []}
-        keys = saved.get("keys")
-        return {"day": today, "keys": list(keys) if isinstance(keys, list) else []}
+    def _retryable(row, pattern):
+        if not pattern or row.get("ok") or row.get("status") in ("unsupported", "unauthorized"):
+            return False
+        message = str(row.get("message") or "")
+        if re.search(r"\b40[134]\b|登录已失效|未登录|cookie.*(?:过期|失效)|不支持", message, re.I):
+            return False
+        try:
+            return bool(re.search(pattern, message, re.I))
+        except re.error:
+            return False
+
+    def _schedule_retry(self, context, day, results, pattern):
+        failed = [row for row in results if self._retryable(row, pattern)]
+        if not failed:
+            return
+        due = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+        data = {"day": day, "retry_at": due,
+                "entries": [[row["mode"], row["site_id"]] for row in failed]}
+        try:
+            queued = context.jobs.schedule_event(
+                "auto-signin.retry", data, key=f"retry:{due}",
+                delay_seconds=3600, survive_restart=True,
+            )
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            queued = False
+        for row in failed:
+            if queued:
+                row.update(retry_at=due, retry_count=0)
+            else:
+                row["message"] = f"{row.get('message', '')}（重试未入队）"
+
+    @staticmethod
+    def _login_ids(inventory, login_ids, sign_ids):
+        manual = {str(x["id"]) for x in inventory.get("items", [])
+                  if x.get("manual_sign_in_url") and "check" in x.get("capabilities", [])}
+        return list(dict.fromkeys(login_ids + [key for key in sign_ids if key in manual]))
 
     @staticmethod
     async def _notify_site_results(context: PluginContext, results: list[dict[str, Any]]) -> None:
@@ -264,6 +320,8 @@ class SiteCheckinPlugin(PluginBase):
     @staticmethod
     def _notification_line(row: dict[str, Any]) -> str:
         mode = "登录" if row.get("mode") == "login" else "签到"
+        if row.get("retry_count"):
+            mode += "重试成功" if row.get("ok") else "重试失败"
         fallback = (
             "登录状态正常"
             if row.get("mode") == "login" and row.get("ok")
@@ -274,26 +332,32 @@ class SiteCheckinPlugin(PluginBase):
         return f"{mode}｜{row.get('site_name') or row['site_id']}：{row.get('message') or fallback}"
 
     @staticmethod
-    async def _site_names(context: PluginContext) -> dict[str, str]:
-        try:
-            inventory = await context.sites.configurations()
-        except (AttributeError, KeyError, RuntimeError, ValueError):
-            return {}
+    def _unavailable_sign_sites(inventory: dict[str, Any]) -> set[str]:
+        # Older hosts may omit capabilities. Respect an explicit capability list.
         return {
-            str(item.get("id") or ""): str(item.get("name") or item.get("id") or "")
+            str(item["id"])
             for item in inventory.get("items", [])
             if item.get("id")
+            and isinstance(item.get("capabilities"), (list, tuple))
+            and "sign_in" not in item["capabilities"]
         }
 
     async def handle_api(self, request: PluginApiRequest, context: PluginContext) -> dict[str, Any]:
         if request.action == "inventory" and request.method == "GET":
             sites = await context.sites.configurations()
+            unavailable = self._unavailable_sign_sites(sites)
             return {
                 **sites,
                 "config": dict(context.config),
                 "selected": {
-                    "sign_sites": self._list(context.config.get("sign_sites")),
-                    "login_sites": self._list(context.config.get("login_sites")),
+                    "sign_sites": [
+                        key for key in self._list(context.config.get("sign_sites"))
+                        if key not in unavailable
+                    ],
+                    "login_sites": self._login_ids(
+                        sites, self._list(context.config.get("login_sites")),
+                        self._list(context.config.get("sign_sites")),
+                    ),
                 },
                 "history": context.items.list(1000),
             }

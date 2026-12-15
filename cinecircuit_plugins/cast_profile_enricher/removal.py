@@ -18,11 +18,17 @@ def can_remove(plugin, context, state, media, person, profile, cast):
 
 
 def role_changes(previous, updated):
-    originals = {str(p.get("Id") or p.get("Name")): p for p in previous}
-    return sum(
-        originals.get(str(p.get("Id") or p.get("Name")), {}).get("Role") != p.get("Role")
-        for p in updated
-    )
+    # The same person may be credited as both actor and director, or in
+    # multiple roles. Match unchanged credits before counting replacements.
+    from collections import Counter
+
+    def credits(rows):
+        return Counter(
+            (str(p.get("Id") or p.get("Name")), p.get("Type"), p.get("Role") or "")
+            for p in rows
+        )
+
+    return sum((credits(updated) - credits(previous)).values())
 
 
 def annotate_profile(merged, existing, metadata, complete, checked, matched):

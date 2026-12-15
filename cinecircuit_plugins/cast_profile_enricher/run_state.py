@@ -7,6 +7,12 @@ from typing import Any
 
 @dataclass(slots=True)
 class RunState:
+    gaps: list[dict[str, str]] = field(default_factory=list)
+    translations: dict[str, str] = field(default_factory=dict)
+    translation_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    translation_batches: int = 0
+    translation_unavailable: bool = False
+    cast_indexes: dict[str, dict] = field(default_factory=dict)
     profiles: dict[str, dict[str, Any]] = field(default_factory=dict)
     casts: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     updated_people: set[str] = field(default_factory=set)
@@ -34,6 +40,9 @@ class RunState:
 
     def result(self) -> dict[str, Any]:
         return {
+            "gaps": self.gaps.copy(),
+            "translation_batches": self.translation_batches,
+            "translation_unavailable": self.translation_unavailable,
             "scanned_media": self.scanned_media,
             "scanned_people": self.scanned_people,
             "updated_media": self.updated_media,

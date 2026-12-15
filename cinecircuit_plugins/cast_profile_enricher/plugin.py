@@ -14,9 +14,10 @@ from app.modules.plugins.contracts import (
 )
 
 from .manifest import manifest
+from .quality import generic_role, translations, useful_biography
 from .event_refresh import SOURCE_EVENTS, schedule_refresh
 from .run_state import RunState as _RunState
-from .maintenance import Maintenance, SourceRequests, process_checkpoint
+from .maintenance import Maintenance, SourceRequests, digest, process_checkpoint
 from .removal import can_remove, role_changes, annotate_profile
 
 
@@ -122,7 +123,7 @@ class CastProfileEnricherPlugin(PluginBase):
             context.media.cache_bytes = 0
             context.media = context.media.original
             state.maintenance = None
-            for value in (state.profiles, state.casts, state.person_locks,
+            for value in (state.profiles, state.casts, state.cast_indexes, state.person_locks,
                           state.updated_people, state.changed_people, state.media_written,
                           state.retry_media):
                 value.clear()
@@ -288,14 +289,60 @@ class CastProfileEnricherPlugin(PluginBase):
             context, state, server_id, media, people, role_people
         ):
             people = role_people
+        # One bounded lookup per work, never one cache query per cast member.
+        maintenance = state.maintenance
+        candidates = {
+            str(person["Id"]) for person in people
+            if person.get("Id") and person.get("PrimaryImageTag")
+            and self._has_han(person.get("Name"))
+            and (str(person.get("Type")).casefold() != "actor" or self._has_han(person.get("Role")))
+        }
+        cache_key = ""
+        complete = set()
+        if (candidates and maintenance and maintenance.cache_ready
+                and getattr(context, "trigger", "") == "scheduled"
+                and context.config.get("condition") != "all"):
+            cache_key = "cache:complete:" + digest([server_id, media.get("id"), people])
+            saved = maintenance.read(cache_key)
+            if isinstance(saved, dict) and isinstance(saved.get("ids"), list):
+                complete = candidates.intersection(saved["ids"])
+        verified = set()
+        gaps = []
         updated_people = []
         for person in people:
             state.scanned_people += 1
+            pid = str(person.get("Id") or "")
+            if pid in complete and f"{server_id}:{pid}" not in state.changed_people:
+                state.cache_hits += 1
+                updated_people.append(person)
+                continue
             updated = await self._process_person(
-                context, state, server_id, media, person, roles, cast
+                context, state, server_id, media, person, roles, cast, gaps
             )
             if updated is not None:
                 updated_people.append(updated)
+                if cache_key and pid in candidates and updated == person:
+                    existing = state.profiles.get(f"{server_id}:{pid}", {}).get("_existing", {})
+                    if (existing.get("name") == person.get("Name") and existing.get("profile")
+                            and self._has_han(existing.get("biography"))):
+                        verified.add(pid)
+        if verified and len(verified) <= 500 and not complete and state.failures == previous_failures:
+            try:
+                maintenance.store.set_cache(
+                    cache_key, {"ids": sorted(verified)}, prefix="cache:",
+                    max_entries=1000, max_bytes=8 * 1024 * 1024, ttl_seconds=21600,
+                )
+            except Exception:
+                context.logger.warning("未能缓存完整人物记录")
+        if gaps:
+            labels = {generic_role(row.get("Role")) for row, _ in gaps} - {""}
+            translated = await translations(context, state, labels)
+            for row, matched in gaps:
+                value = translated.get(generic_role(row.get("Role")))
+                if value:
+                    row["Role"] = value
+                else:
+                    self._report_gap(state, media, row, matched)
         if updated_people != people:
             if await self._write_people(context, state, server_id, media, people, updated_people):
                 people = updated_people
@@ -357,6 +404,7 @@ class CastProfileEnricherPlugin(PluginBase):
         person: dict[str, Any],
         localized_roles: dict[str, str],
         cast: list[dict[str, Any]],
+        gaps=None,
     ) -> dict[str, Any] | None:
         eligible = self._want_name(context, person)
         if not eligible and not person.get("Id"):
@@ -385,14 +433,15 @@ class CastProfileEnricherPlugin(PluginBase):
             localized_role = str(matched["Role"])
         elif self._identity_cast(identity_person, cast) or not self._want_role(context, person):
             localized_role = ""
-        self._record_role_gap(
-            context, state, media, identity_person, cast, localized_role, localized_name
-        )
-        if not localized_name and not localized_role:
-            return (
-                None if can_remove(self, context, state, media, person, profile, cast) else person
-            )
+        if not localized_name and not localized_role and can_remove(
+            self, context, state, media, person, profile, cast
+        ):
+            return None
         updated = dict(person)
+        self._record_role_gap(
+            context, state, media, identity_person, cast, localized_role, localized_name,
+            gaps, updated,
+        )
         if localized_name:
             updated["Name"] = localized_name
         if localized_role and not self._has_han(person.get("Role")):
@@ -440,7 +489,7 @@ class CastProfileEnricherPlugin(PluginBase):
             and ids.get(str(row.get("source_key") or "").casefold()) == str(row["source_id"])
         ]
 
-    def _record_role_gap(self, context, state, media, person, cast, role, name):
+    def _record_role_gap(self, context, state, media, person, cast, role, name, gaps, updated):
         if role or self._has_han(person.get("Role")) or not self._want_role(context, person):
             return
         if (
@@ -453,6 +502,20 @@ class CastProfileEnricherPlugin(PluginBase):
             or self._person_matches(name, row)
             for row in cast
         )
+        if gaps is not None:
+            gaps.append((updated, matched))
+        else:
+            self._report_gap(state, media, updated, matched)
+
+    @staticmethod
+    def _report_gap(state, media, person, matched):
+        if len(state.gaps) < 30:
+            state.gaps.append({
+                "media": str(media.get("name") or "")[:60],
+                "name": str(person.get("Name") or "")[:48],
+                "role": str(person.get("Role") or "")[:48],
+                "reason": "来源未提供中文角色" if matched else "豆瓣演职员列表未匹配",
+            })
         state.no_chinese_role += int(matched)
         state.unmatched_people += int(not matched)
 
@@ -593,6 +656,8 @@ class CastProfileEnricherPlugin(PluginBase):
         media: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         key = f"{server_id}:{person.get('Id') or self._key(person.get('Name'))}"
+        if not person.get("Id"):
+            key += ":" + self._media_key(media or {})
         if key in state.profiles:
             return state.profiles[key]
         metadata: dict[str, Any] = {}
@@ -623,6 +688,7 @@ class CastProfileEnricherPlugin(PluginBase):
         name = str(person.get("Name") or metadata.get("name") or "").strip()
         existing = self._existing_profile(person, metadata, name)
         merged = dict(existing)
+        known_ids = {str(k).casefold(): str(v) for k, v in (metadata.get("provider_ids") or {}).items() if v}
         lookup_complete = True
         include_name = self._want_name(context, person)
         checked, source_matched = set(), False
@@ -632,7 +698,10 @@ class CastProfileEnricherPlugin(PluginBase):
             try:
                 actor: dict[str, Any] = {}
                 if source == "douban":
-                    actor = await self._matching_cast(context, name, merged, cast, state, media)
+                    actor = await self._matching_cast(context, name, merged, cast, state, media, known_ids.get("douban"))
+                    if not self._compatible(merged, actor):
+                        lookup_complete = False
+                        continue
                     source_matched = source_matched or bool(actor)
                     merged = self._merge_profiles([merged, actor])
                     if not self._missing_fields(context, merged, include_name=include_name):
@@ -646,9 +715,14 @@ class CastProfileEnricherPlugin(PluginBase):
                 source_matched = True
                 if source == "douban":
                     payload = {**payload, "include_fallback": False}
-                merged = self._merge_profiles(
-                    [merged, await context.media.person_detail(source, payload)]
-                )
+                detail = await context.media.person_detail(source, payload)
+                if not self._compatible(merged, detail) or (
+                    detail.get("source_key") == source and detail.get("source_id")
+                    and str(detail["source_id"]) != str(payload["source_id"])
+                ):
+                    lookup_complete = False
+                    continue
+                merged = self._merge_profiles([merged, detail])
                 checked.add(source)
             except Exception as error:
                 lookup_complete = False
@@ -673,21 +747,41 @@ class CastProfileEnricherPlugin(PluginBase):
             "profile": bool(metadata.get("has_primary_image") or person.get("PrimaryImageTag")),
         }
 
-    async def _matching_cast(self, context, name, merged, cast, state, media):
+    @staticmethod
+    def _compatible(first, second):
+        if not isinstance(second, dict):
+            return False
+        for field in ("birthday", "tmdb_id", "douban_person_id", "imdb_id"):
+            a, b = first.get(field), second.get(field)
+            if a and b and str(a) != str(b):
+                return False
+        genders = {"1": "f", "女": "f", "female": "f", "2": "m", "男": "m", "male": "m"}
+        a, b = (genders.get(str(row.get("gender")).casefold()) for row in (first, second))
+        return not (a and b and a != b)
+
+    async def _matching_cast(self, context, name, merged, cast, state, media, expected_id=None):
+        key = self._media_key(media) if media is not None else ""
         if state is not None and media is not None:
-            key = self._media_key(media)
             if key not in state.casts:
                 state.casts[key] = await self._read_cast(context, media)
             cast = state.casts[key]
-        return next(
-            (
-                row
-                for row in cast
-                if self._person_matches(name, row)
-                or self._person_matches(self._localized_name(merged), row)
-            ),
-            {},
-        )
+        indexes = state.cast_indexes if state is not None and key else {}
+        if key not in indexes:
+            index = {}
+            for i, row in enumerate(cast):
+                names = [row.get("name"), row.get("title"), *(row.get("also_known_as") or []), *(row.get("aliases") or [])]
+                for alias in names:
+                    if alias:
+                        index.setdefault(self._key(alias), {})[i] = row
+            indexes[key] = index
+        matches = {}
+        for alias in (name, self._localized_name(merged)):
+            if alias:
+                matches.update(indexes[key].get(self._key(alias), {}))
+        if expected_id:
+            matches = {i: row for i, row in matches.items()
+                       if str(row.get("douban_person_id") or row.get("source_id") or "") == expected_id}
+        return next(iter(matches.values())) if len(matches) == 1 else {}
 
     def _missing_fields(
         self, context: PluginContext, profile: dict[str, Any], *, include_name: bool = True
@@ -808,7 +902,7 @@ class CastProfileEnricherPlugin(PluginBase):
         biography = str(profile.get("biography") or "").strip()
         if (
             context.config.get("update_biography", True)
-            and self._has_han(biography)
+            and useful_biography(biography)
             and not self._has_han(existing.get("biography"))
         ):
             changes["Overview"] = biography
@@ -826,6 +920,8 @@ class CastProfileEnricherPlugin(PluginBase):
             if not isinstance(profile, dict):
                 continue
             for key, value in profile.items():
+                if key == "biography" and self._has_han(value) and not useful_biography(value):
+                    continue
                 if (
                     key in {"name", "biography"}
                     and self._has_han(value)
@@ -905,7 +1001,14 @@ class CastProfileEnricherPlugin(PluginBase):
                 work.get("source_id") or work.get("tmdb_id") or work.get("media_id") or ""
             )
             work_names = {self._key(work.get("title")), self._key(work.get("name"))} - {""}
-            matches_id = work_id and work_id in set(provider_ids.values())
+            source = str(work.get("source_key") or ("tmdb" if work.get("tmdb_id") else "")).casefold()
+            if source and work_id and provider_ids.get(source) and provider_ids[source] != work_id:
+                continue
+            matches_id = bool(source and work_id and provider_ids.get(source) == work_id)
+            if not matches_id and work.get("year") and media.get("year") and str(work["year"]) != str(media["year"]):
+                continue
+            if work.get("media_type") and media.get("media_type") and work["media_type"] != media["media_type"]:
+                continue
             if not matches_id and not media_names.intersection(work_names):
                 continue
             role = str(work.get("character") or work.get("role") or "").strip()

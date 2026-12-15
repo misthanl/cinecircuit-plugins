@@ -77,6 +77,7 @@ onMounted(loadServers);
       { value: 'missing_name', title: '姓名未中文化' },
       { value: 'missing_role', title: '角色未中文化' },
     ]" variant="outlined" hide-details @update:model-value="update('condition', $event)" />
+    <VSwitch class="plugin-setting-switch" inset label="AI 翻译通用角色" hint="使用现有 AI 助手模型，仅发送通用角色词，可能产生模型费用。" persistent-hint :model-value="modelValue.translate_roles === true" :disabled="disabled" color="primary" @update:model-value="update('translate_roles', $event)" />
     <VSwitch class="plugin-setting-switch" inset label="移除无法完善的人物" :model-value="Boolean(modelValue.remove_unresolved)" :disabled="disabled" color="primary" hide-details @update:model-value="update('remove_unresolved', $event)" />
     <VSelect class="server-select" label="媒体服务器" :items="serverItems" item-title="label" item-value="id" :model-value="selectedServers" multiple chips closable-chips clearable variant="outlined" hide-details="auto" :loading="loadingServers" :disabled="disabled" :error-messages="serverError || undefined" no-data-text="暂无可用媒体服务器" @update:model-value="update('selected_servers', $event || [])" />
   </div>

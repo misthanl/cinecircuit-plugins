@@ -95,6 +95,13 @@ manifest = PluginManifest(
                 "icon": "mdi-text-box-edit-outline",
             },
             {
+                "key": "translate_roles",
+                "input_type": "switch",
+                "label": "AI 翻译通用角色",
+                "default": False,
+                "description": "使用已启用的 AI 助手模型，仅发送通用角色词，可能产生模型费用。",
+            },
+            {
                 "key": "remove_unresolved",
                 "input_type": "switch",
                 "label": "移除无法完善的人物",

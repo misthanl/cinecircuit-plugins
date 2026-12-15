@@ -24,10 +24,11 @@ test("Auto Signin keeps statistics without registering a main menu page", async 
       requests.push({ path, init });
       if (path.endsWith("/api/inventory")) {
         return {
-          items: [{ id: "site-a", name: "站点 A", enabled: true }],
+          items: [{ id: "site-a", name: "站点 A", enabled: true, manual_sign_in_url: "https://piggo.me/calendar" }],
           config: { notification_enabled: true },
           selected: { sign_sites: [], login_sites: ["site-a"] },
           history: [
+            { status: "pending", updated_at: new Date().toISOString(), payload: { site_id: "pts", mode: "sign" }, result: { retry_at: new Date(Date.now() + 3600000).toISOString(), message: "HTTP 502" } },
             { status: "signed", updated_at: new Date().toISOString(), payload: { site_id: "site-a", site_name: "站点 A", mode: "login" }, result: { ok: true, message: "登录正常" } },
             { status: "failed", updated_at: new Date().toISOString(), payload: { site_id: "site-a", site_name: "站点 A", mode: "sign" }, result: { ok: false, message: "连接超时" } },
           ],
@@ -50,7 +51,10 @@ test("Auto Signin keeps statistics without registering a main menu page", async 
   assert.doesNotMatch(statistics.text(), /快速定位今日异常/);
   assert.match(statistics.text(), /今日登录1\/1/);
   assert.match(statistics.text(), /待处理异常1/);
-  assert.match(statistics.text(), /签到失败，需要重试/);
+  assert.match(statistics.text(), /签到失败/);
+  assert.match(statistics.text(), /等待重试/);
+  assert.match(statistics.text(), /重试（0\/1）/);
+  assert.equal(statistics.find("a").attributes("href"), "https://piggo.me/calendar");
   assert.match(statistics.text(), /站点 A/);
   assert.match(statistics.text(), /1 条签到记录/);
   assert.ok(statistics.findAll("button").some((button) => button.text() === "刷新"));

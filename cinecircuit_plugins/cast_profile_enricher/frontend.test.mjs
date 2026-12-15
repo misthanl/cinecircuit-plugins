@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 
 const require = createRequire(resolve("package.json"));
 const { JSDOM } = require("jsdom");
-const dom = new JSDOM("<!doctype html><html><body></body></html>");
+const dom = new JSDOM("<!doctype html><html><body></body></html>", { pretendToBeVisual: true });
 for (const key of ["window", "document", "Element", "HTMLElement", "SVGElement", "Node"]) globalThis[key] = dom.window[key];
 const vue = require("vue");
 globalThis.__CINECIRCUIT_PLUGIN_VUE_RUNTIME__ = vue;
@@ -49,6 +49,7 @@ test("cast profile settings use one compact editor with server selection", async
   assert.match(wrapper.text(), /处理范围/);
   assert.doesNotMatch(wrapper.text(), /资料优先级/);
   assert.match(wrapper.text(), /人物简介/);
+  assert.match(wrapper.text(), /AI 翻译通用角色/);
   assert.doesNotMatch(wrapper.text(), /人物头像/);
   assert.doesNotMatch(wrapper.text(), /自动维护|写入策略|完善规则/);
   const fieldOrder = ["启用定时生成", "执行周期", "触发事件", "触发后延迟执行", "补充人物简介", "处理范围", "移除无法完善的人物", "媒体服务器"]
@@ -87,6 +88,7 @@ test("cast profile statistics presents only the latest processing summary", asyn
           display_status: "completed",
           started_at: "2026-09-07T13:56:06Z",
           result: {
+            gaps: [{ name: "演员", media: "电影", role: "Name", reason: "豆瓣演职员列表未匹配" }],
             scanned_media: 12,
             scanned_people: 86,
             updated_profiles: 24,
@@ -131,7 +133,8 @@ test("cast profile statistics presents only the latest processing summary", asyn
   assert.equal(wrapper.findAll(".cast-metric-icon").length, 0);
   assert.deepEqual(wrapper.findAll(".cast-metrics dt").map(item => item.text()), ["检查媒体", "检查人物", "更新资料", "更新图片", "中文姓名", "中文角色", "中文简介", "缓存命中"]);
   assert.deepEqual(wrapper.findAll(".cast-metrics dd").map(item => item.text()), ["12", "86", "24", "18", "12", "9", "7", "22"]);
-  assert.ok(requests.includes("/plugins/cast-profile-enricher/api/progress"));
+  assert.equal(requests.length, 1);
+  assert.match(wrapper.text(), /豆瓣演职员列表未匹配/);
   assert.match(wrapper.text(), /检查 12 部媒体 · 86 位人物/);
   assert.match(wrapper.text(), /资料更新 24/);
   assert.match(wrapper.text(), /图片更新 18/);

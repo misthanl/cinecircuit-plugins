@@ -148,7 +148,13 @@ class SourceRequests:
             self.cache_bytes -= old_size
         self.cache[key] = (record, encoded_size)
         self.cache_bytes += encoded_size
-        if persist and self.has_data(result) and self.maintenance.cache_ready and self.maintenance.store is not None:
+        # Empty successful lookups get a shorter TTL. Exceptions never reach remember().
+        negative = not self.has_data(result)
+        cacheable = isinstance(result, (list, dict)) and not (
+            isinstance(result, dict) and (result.get("error") or result.get("ok") is False
+                                          or result.get("success") is False)
+        )
+        if persist and cacheable and self.maintenance.cache_ready and self.maintenance.store is not None:
             try:
                 self.maintenance.store.set_cache(
                     key,
@@ -156,7 +162,7 @@ class SourceRequests:
                     prefix="cache:",
                     max_entries=1000,
                     max_bytes=8 * 1024 * 1024,
-                    ttl_seconds=86400,
+                    ttl_seconds=21600 if negative else 86400,
                 )
             except Exception as error:
                 self.maintenance.context.logger.warning(
