@@ -25,7 +25,7 @@ function createEditor(sdk: CineCircuitPluginSdk) {
           pluginId: ID,
           compact: true,
           class: "standard-config-fields plugin-config-grid app-form-layout",
-          fields: orderedFields(props.fields, ["enabled", "cron", "trigger_event", "scrape_delay", "update_biography", "condition", "remove_unresolved", "selected_servers"])
+          fields: orderedFields(props.fields, ["enabled", "cron", "trigger_event", "scrape_delay", "update_biography", "condition", "translate_roles", "remove_unresolved", "selected_servers"])
             .map(field => ({ ...field, icon: undefined, disabled: field.disabled || (field.key === "scrape_delay" && !props.modelValue.trigger_event) })),
           "onUpdate:modelValue": (value: Record<string, unknown>) => emit("update:modelValue", value),
         })

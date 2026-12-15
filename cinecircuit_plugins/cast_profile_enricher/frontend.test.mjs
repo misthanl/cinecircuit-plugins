@@ -64,6 +64,38 @@ test("cast profile settings use one compact editor with server selection", async
   wrapper.unmount();
 });
 
+test("cast profile schema editor exposes the AI role translation switch when off", async () => {
+  let editor;
+  const SchemaFields = vue.defineComponent({
+    inheritAttrs: false,
+    emits: ["update:modelValue"],
+    props: { fields: Array, modelValue: Object },
+    setup(props, { emit }) {
+      return () => props.fields.map(field => vue.h("button", {
+        "aria-pressed": String(props.modelValue[field.key] ?? field.default),
+        onClick: () => emit("update:modelValue", { ...props.modelValue, [field.key]: true }),
+      }, field.label));
+    },
+  });
+  install({
+    vue,
+    ui: { components: { SchemaFields } },
+    registerEditor: value => { editor = value; },
+  });
+  const wrapper = mount(editor.component, {
+    props: {
+      modelValue: {},
+      fields: [{ key: "translate_roles", label: "AI 翻译通用角色", input_type: "switch", default: false }],
+    },
+  });
+  const toggle = wrapper.get("button");
+  assert.equal(toggle.text(), "AI 翻译通用角色");
+  assert.equal(toggle.attributes("aria-pressed"), "false");
+  await toggle.trigger("click");
+  assert.deepEqual(wrapper.emitted("update:modelValue"), [[{ translate_roles: true }]]);
+  wrapper.unmount();
+});
+
 test("cast profile statistics presents only the latest processing summary", async () => {
   let contribution;
   const requests = [];
