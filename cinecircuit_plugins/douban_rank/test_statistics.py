@@ -111,3 +111,32 @@ def test_plugin_api_handles_empty_history_and_frontend_stays_in_plugin(tmp_path)
         )
         is None
     )
+
+
+def test_board_cache_database_expiry_preserves_business_state(tmp_path, monkeypatch):
+    from datetime import timedelta
+    from app.core.clock import utc_now
+    from app.modules.plugins import runtime_state_retention
+    from app.modules.plugins.state import PluginStateGateway
+    from .._shared.rank_statistics import RunCache
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'expiry.db'}")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine)
+    state = PluginStateGateway(factory, "douban-hot")
+    state.set("latest_run_statistics", {"count": 7})
+    for key in ("board-ratings-v1", "board-rss-v1"):
+        state.set(key, {"old": [1, {}]})
+        cache = RunCache(SimpleNamespace(state=state), key, ttl_seconds=3600)
+        assert cache.get("old") is None
+        if key == "board-rss-v1":
+            cache.put("feed", {"digest": "abc"}, 3600)
+        cache.flush()
+        assert state.get_record(key)["expires_at"]
+    now = utc_now()
+    monkeypatch.setattr(runtime_state_retention, "utc_now", lambda: now + timedelta(minutes=59))
+    assert runtime_state_retention.cleanup_runtime_state(factory) == 0
+    monkeypatch.setattr(runtime_state_retention, "utc_now", lambda: now + timedelta(minutes=61))
+    assert runtime_state_retention.cleanup_runtime_state(factory) == 2
+    assert state.get("latest_run_statistics") == {"count": 7}
+    engine.dispose()

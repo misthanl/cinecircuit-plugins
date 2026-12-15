@@ -132,7 +132,7 @@ def task_capacity(context: Any, rule: dict[str, Any], downloads: list[dict[str, 
     limit = max(0, int(rule.get("task_limit") or 0))
     if not limit:
         return max(1, int(rule.get("max_add") or 3))
-    owned = {
+    owned = downloads.receipts.get(str(rule["id"]), {}) if hasattr(downloads, "receipts") else {
         (str(receipt.get("downloader_id")), str(receipt.get("hash"))): receipt
         for row in added_records(context)
         if (receipt := row.get("result") or {}).get("ownership_verified")

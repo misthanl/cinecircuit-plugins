@@ -51,7 +51,13 @@ def load_snapshot(state: Any, *, uuid: str) -> dict[str, Any] | None:
     count = int(manifest.get("chunk_count") or 0)
     if count <= 0 or count > 64:
         return None
-    chunks = [scoped.get(f"{SNAPSHOT_CHUNK_PREFIX}{index:04d}") for index in range(count)]
+    keys = [f"{SNAPSHOT_CHUNK_PREFIX}{index:04d}" for index in range(count)]
+    read = getattr(scoped, "get_many", None)
+    chunks = []
+    for offset in range(0, count, 20):
+        part = keys[offset:offset + 20]
+        batch = read(part) if callable(read) else scoped
+        chunks.extend(batch.get(key) for key in part)
     if any(not isinstance(chunk, str) for chunk in chunks):
         return None
     encrypted = "".join(chunks)

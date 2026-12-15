@@ -94,6 +94,7 @@ def test_preflight_outcomes_are_returned_and_retried_without_history_writes(stat
         )
     assert ctx.subscriptions.create_checked.await_count == 2
     assert ctx.subscriptions.create_checked.call_args.args[1]["season"] == "S02"
+    assert ctx.subscriptions.create_checked.call_args.args[1]["total_episode"] == 24
     ctx.items.record.assert_not_called()
 
 
@@ -271,3 +272,16 @@ def test_movie_preserves_detail_lookup_for_missing_overview():
     assert not needs_metadata({**item, "overview": "Movie synopsis"})
     assert needs_metadata({**item, "media_type": "tv"})
     assert needs_metadata({**item, "poster": ""})
+
+
+def test_batch_history_excludes_processed_before_detail_and_preserves_season():
+    ctx = context(card(overview="简介", poster="url", episodes_count=10))
+    ctx.items.processed_keys = Mock(return_value=["first"])
+    ctx.subscriptions.prepare_notification_image = AsyncMock()
+    asyncio.run(DoubanWatchlistPlugin._apply_candidates(ctx, {"first": card(), "second": card(title="作品 第二季")}))
+    ctx.items.processed_keys.assert_called_once()
+    ctx.items.processed.assert_not_called()
+    ctx.media.detail.assert_awaited_once()
+    assert ctx.subscriptions.create_checked.call_args.args[1]["season"] == "S02"
+    assert not ctx.subscriptions.create_checked.call_args.args[1].get("total_episode")
+    ctx.subscriptions.prepare_notification_image.assert_not_called()

@@ -161,3 +161,18 @@ def test_failure_returns_clear_status_without_fabricated_cards(monkeypatch):
     result = asyncio.run(ExploreMenuPlugin().handle_api(request(), context()))
     assert result["source_status"]["mode"] == "error"
     assert result["items"] == []
+
+
+def test_same_title_selects_newest_and_shares_simultaneous_lookups():
+    ctx = context()
+    ctx.media.search = AsyncMock(return_value={"items": [
+        dict(title="Example", media_type="movie", source_key="tmdb", source_id=str(y), year=str(y))
+        for y in (2000, 2026)
+    ]})
+    item = dict(source_key="plugin:explore-menu:tencent", title="Example")
+    async def run():
+        plugin = ExploreMenuPlugin()
+        req = request(operation="resolve", item=item)
+        return await asyncio.gather(plugin.handle_api(req, ctx), plugin.handle_api(req, ctx))
+    assert [item["items"][0]["source_id"] for item in asyncio.run(run())] == ["2026", "2026"]
+    ctx.media.search.assert_awaited_once()

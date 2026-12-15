@@ -295,3 +295,14 @@ def test_statistics_failure_is_observable_without_blocking_owned_cleanup(monkeyp
     ctx.downloads.delete.assert_awaited_once()
     assert "statistics capture failed" in caplog.text
     assert "secret-url-token" not in caplog.text
+
+
+def test_non_actionable_rows_share_overview_and_skip_individual_reads():
+    ctx, rule, _ = fixture()
+    rule["delete_ratio"] = 5
+    snapshot = {}
+    asyncio.run(check_downloads(ctx, [rule], snapshot))
+    from cinecircuit_plugins.brush_flow.task_limits import owned_downloads
+    assert len(asyncio.run(owned_downloads(ctx, snapshot))) == 1
+    ctx.downloads.list_tagged_tasks.assert_awaited_once()
+    ctx.downloads.task.assert_not_awaited()

@@ -35,6 +35,9 @@ def query_filters(config, network, today):
 def candidates(detail, config, today, platform):
     lower, upper = date_window(config, today)
     votes = int(detail.get("vote_count") or 0)
+    rating = float(detail.get("rating") or 0)
+    if rating > 0 and rating < float(config["min_rating"]):
+        return [], "低于最低评分"
     if votes < int(config["min_votes"]):
         if not config["allow_unrated"]:
             return [], "评价人数不足"
@@ -82,7 +85,7 @@ def candidates(detail, config, today, platform):
     return result, "目标季不在时间范围内或开播日期待补全"
 
 
-async def platform_rows(context, config, today, network, limit):
+async def platform_pages(context, config, today, network, limit):
     scanned = 0
     for page in range(1, (limit + 19) // 20 + 1):
         response = await context.media.discover(
@@ -105,43 +108,49 @@ async def platform_rows(context, config, today, network, limit):
             "missing_config",
         }:
             raise RuntimeError("TMDB 数据源不可用，请检查主程序元数据配置")
-        for row in response.get("items") or []:
-            yield row
-            scanned += 1
-            if scanned >= limit:
-                break
+        rows = (response.get("items") or [])[:limit - scanned]
+        scanned += len(rows)
+        yield rows
         if scanned >= limit or not response.get("has_more"):
             break
 
 
 async def discover(context, config, today, errors=None):
-    seen = set()
-    succeeded = 0
-    for key, label, network in PLATFORMS:
-        if not config[f"{key}_enabled"]:
-            continue
-        try:
-            async for row in platform_rows(
-                context, config, today, network, int(config[f"{key}_num"])
-            ):
-                source_id = str(
-                    row.get("source_id") or row.get("tmdb_id") or row.get("media_id") or ""
-                )
-                if source_id in seen:
+    seen = {}
+    succeeded = False
+    streams = [(label, platform_pages(context, config, today, network, int(config[f"{key}_num"])))
+               for key, label, network in PLATFORMS if config[f"{key}_enabled"]]
+    # Merge the same page across platforms before admission. Fetch another page
+    # only when the consumer still needs more candidates.
+    while streams:
+        active = []
+        fresh = []
+        for label, stream in streams:
+            try:
+                rows = await anext(stream)
+            except StopAsyncIteration:
+                continue
+            except Exception:
+                if errors is not None:
+                    errors.append({"title": label, "board": label, "status": "unknown",
+                                   "reason": "平台数据读取失败，下次重试"})
+                context.logger.warning("%s 平台数据读取失败，下次重试", label)
+                continue
+            succeeded = True
+            active.append((label, stream))
+            for row in rows:
+                source_id = str(row.get("source_id") or row.get("tmdb_id") or row.get("media_id") or "")
+                if not source_id.isdigit():
                     continue
-                seen.add(source_id)
-                yield row, source_id, label
-            succeeded += 1
-        except Exception:
-            if errors is not None:
-                errors.append(
-                    {
-                        "title": label,
-                        "board": label,
-                        "status": "unknown",
-                        "reason": "平台数据读取失败，下次重试",
-                    }
-                )
-            context.logger.warning("%s 平台数据读取失败，下次重试", label)
+                if source_id not in seen:
+                    seen[source_id] = {"title": row.get("title"), "platforms": []}
+                    fresh.append(source_id)
+                labels = seen[source_id]["platforms"]
+                if label not in labels:
+                    labels.append(label)
+        streams = active
+        for source_id in fresh:
+            card = seen[source_id]
+            yield card, source_id, "、".join(card["platforms"])
     if not succeeded:
         raise RuntimeError("所选平台全部获取失败，请检查 TMDB 配置和网络")

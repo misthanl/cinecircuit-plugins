@@ -31,7 +31,9 @@ class MemoryState:
     def get(self, key: str, default: object = None) -> object:
         return self.values.get(f"{self.prefix}{key}", default)
 
-    def set(self, key: str, value: object) -> dict[str, object]:
+    def set(self, key: str, value: object, *, ttl_seconds=0) -> dict[str, object]:
+        if self.prefix == "site-validation-v1:":
+            assert ttl_seconds == 43200
         self.values[f"{self.prefix}{key}"] = value
         return {"key": key, "value": value}
 
@@ -258,3 +260,27 @@ def test_cookiecloud_logs_valid_site_name() -> None:
     sites.apply_cookie.assert_not_awaited()
     logger.info.assert_called_once_with("CookieCloud 站点 Cookie 保持有效：%s", "有效站点")
     assert "secret-cookie-value" not in repr(logger.method_calls)
+
+
+def test_cookie_scope_rejects_wrong_path_host_and_transport():
+    cookies = [dict(name="session", value="a", domain="example.com", hostOnly=True),
+               dict(name="path", value="b", domain="pt.example.com", path="/other"),
+               dict(name="secure", value="c", domain="pt.example.com", secure=True)]
+    assert not _cookie_header(cookies, ["pt.example.com"], path="/other2", secure=False)
+    assert _cookie_header(cookies, ["pt.example.com"], path="/other/one") == "path=b; secure=c"
+
+
+def test_scheduled_reuses_validation_and_timeout_never_replaces_cookie():
+    state = MemoryState()
+    sites = SimpleNamespace(check=AsyncMock(side_effect=[{"ok": True}, {"ok": False, "message": "timeout"}]),
+                            apply_cookie=AsyncMock())
+    ctx = SimpleNamespace(state=state, trigger="scheduled", sites=sites, logger=Mock())
+    catalog = {"items": [{"id": "x", "site_id": "1", "name": "Test",
+                          "domains": ["example.com"], "credential_imports": ["cookie"]}]}
+    for value in ["secret-one", "secret-one", "secret-two"]:
+        summary = dict(checked=0, valid=0, failed=0, ignored=0)
+        asyncio.run(CookieCloudPlugin()._sync_supported_sites(ctx, catalog, [
+            dict(domain="example.com", name="sid", value=value)], summary))
+    assert sites.check.await_count == 2
+    sites.apply_cookie.assert_not_awaited()
+    assert "secret-" not in str(state.values)

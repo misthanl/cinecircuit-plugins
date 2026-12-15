@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+from weakref import WeakValueDictionary
+
+
 import re
 import hashlib
 import json
@@ -23,6 +26,24 @@ from .identity import canonical as canonical, resolve
 from .filter_labels import present_filters
 from .settings import CATEGORIES, PLATFORMS
 from .titles import annotate
+
+
+_locks = WeakValueDictionary()
+
+
+def request_lock(context, key):
+    state = getattr(context, "state", context)
+    scope = (asyncio.get_running_loop(), id(getattr(state, "session_factory", state)), key)
+    return _locks.setdefault(scope, asyncio.Lock())
+
+
+def remember(context, key, value, ttl):
+    write = getattr(context.state, "set_cache", None)
+    if callable(write):
+        write(key, value, prefix=key.split(":")[0] + ":", max_entries=256,
+              max_bytes=8 * 1024**2, ttl_seconds=ttl)
+    else:
+        context.state.set(key, value)
 
 
 class ExploreMenuPlugin(PluginBase):
@@ -99,9 +120,9 @@ class ExploreMenuPlugin(PluginBase):
                 data = await self._catalog(context, source, kind, page, filters)
             data = {**data, "filters": present_filters(source, data["filters"])}
             rows = []
+            identity = f"plugin:{self.manifest.id}:{source}"
             for original in data["items"]:
                 row = annotate(original)
-                identity = f"plugin:{self.manifest.id}:{source}"
                 row.update(id=identity + ":" + row["platform_id"], source_key=identity,
                            source_id=row["platform_id"], catalog_source=identity,
                            source_label=PLATFORMS[source],
@@ -119,7 +140,15 @@ class ExploreMenuPlugin(PluginBase):
             raise ValueError("媒体来源无效")
         try:
             async with asyncio.timeout(54):
-                matched = await resolve(context, item, kind)
+                key = "channel-match:v1:" + hashlib.sha256(json.dumps(
+                    [source, kind, item], sort_keys=True, default=str).encode()).hexdigest()
+                async with request_lock(context, key):
+                    saved = getattr(context, "state", {}).get(key, {})
+                    matched = saved.get("data") if time.time() - saved.get("time", 0) < 3600 else None
+                    if not matched:
+                        matched = await resolve(context, item, kind)
+                        if hasattr(context, "state") and matched and not matched.get("identity_warnings") and matched.get("resolution_method") == "catalog_metadata_match":
+                            remember(context, key, {"time": time.time(), "data": matched}, 3600)
         except TimeoutError:
             matched = None
         if not matched:
@@ -145,17 +174,25 @@ class ExploreMenuPlugin(PluginBase):
     async def _catalog(self, context, source, kind, page, filters):
         signature = hashlib.sha256(json.dumps([source, kind, filters], sort_keys=True).encode()).hexdigest()
         cache_key = "channel-catalog:v2:" + signature + ":" + str(page)
+        async with request_lock(context, cache_key):
+            return await self._load_page(context, source, kind, page, filters, signature, cache_key)
+
+    async def _load_page(self, context, source, kind, page, filters, signature, cache_key):
         cached = context.state.get(cache_key, {})
         if cached and time.time() - cached.get("time", 0) < 600:
             return cached["data"]
-        previous = context.state.get("channel-catalog:v2:" + signature + ":" + str(page - 1), {})
+        previous = context.state.get("channel-catalog:v2:" + signature + ":" + str(page - 1), {}) if page > 1 else {}
         cursor = previous.get("data", {}).get("cursor") if time.time() - previous.get("time", 0) < 600 else None
+        if not cursor and source in ("tencent", "youku") and 1 < page <= 4:
+            prior = await self._catalog(context, source, kind, page - 1, filters)
+            cursor = prior.get("cursor")
+            previous = {"data": prior}
         async with http_client(timeout=12, follow_redirects=True) as client:
             options = await self._channel_options(context, client, source, kind)
             data = await getattr(catalog, source)(client, kind, page, filters, cursor, **options)
         if not data["filters"] and previous:
             data["filters"] = previous.get("data", {}).get("filters", {})
-        context.state.set(cache_key, {"time": time.time(), "data": data})
+        remember(context, cache_key, {"time": time.time(), "data": data}, 600)
         return data
 
     async def _channel_options(self, context, client, source, kind):
@@ -166,7 +203,7 @@ class ExploreMenuPlugin(PluginBase):
         if cached and time.time() - cached.get("time", 0) < 3600:
             return {"config": cached["data"]}
         data = await getattr(catalog, source + "_config")(client, kind)
-        context.state.set(key, {"time": time.time(), "data": data})
+        remember(context, key, {"time": time.time(), "data": data}, 3600)
         return {"config": data}
 
 

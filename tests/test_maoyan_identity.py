@@ -1,7 +1,7 @@
 import asyncio
 import pytest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from datetime import date
 
 from cinecircuit_plugins.maoyan_rank.identity import match_identity, release_hint
@@ -193,3 +193,27 @@ def test_season_fallback_does_not_strip_unrelated_or_unsupported_titles(title, k
     ctx = SimpleNamespace(media=SimpleNamespace(search=AsyncMock(return_value={"items": []})))
     assert asyncio.run(match_identity(ctx, dict(title=title, media_type=kind), {})) is None
     ctx.media.search.assert_awaited_once()
+
+
+def test_latest_remake_with_year_only_and_missing_detail_dates():
+    items = [candidate("old", "2016"), candidate("new", "2026")]
+    result, _ = run(items, dates=[{}, {}])
+    assert result["source_id"] == "new"
+    items[1]["date"] = "2026-07-01"
+    result, _ = run(items, dates=[{"date": "2016-03-01"}, {}])
+    assert result["source_id"] == "new"
+
+
+def test_new_board_date_rechecks_remake():
+    from cinecircuit_plugins.maoyan_rank.plugin import MaoyanWatchlistPlugin
+    old = dict(candidate("old", "2026"), date="2026-03-01")
+    new = dict(candidate("new", "2026"), date="2026-11-01")
+    values = {}
+    stable = SimpleNamespace(get=values.get, put=lambda k,v,ttl: values.update({k:v}))
+    ctx = SimpleNamespace(media=SimpleNamespace(search=AsyncMock(side_effect=[{"items":[old]}, {"items":[old, new]}])),
+                          subscriptions=SimpleNamespace(), logger=Mock())
+    for day, target in [("2026-03-01", "old"), ("2026-03-01", "old"), ("2026-11-01", "new")]:
+        row = dict(title="作品", year="2026", media_type="movie", maoyan_id="42", board_date=day, release_info=day)
+        match = asyncio.run(MaoyanWatchlistPlugin()._prepare_identity(ctx, row, {"persistent":stable}))
+        assert match["source_id"] == target
+    assert ctx.media.search.await_count == 2

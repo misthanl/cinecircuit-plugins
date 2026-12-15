@@ -101,7 +101,7 @@ def test_non_chinese_biography_falls_back_without_overwriting_existing_image():
     context.media.person_detail = AsyncMock(
         side_effect=[
             {"name": "示例演员", "biography": "English biography"},
-            {"name": "示例演员", "biography": "豆瓣中文简介", "profile": "other.jpg"},
+            {"name": "示例演员", "biography": "豆瓣中文简介，毕业于电影学院，曾参演多部电影。", "profile": "other.jpg"},
         ]
     )
     context.media.search_people = AsyncMock(
@@ -113,7 +113,7 @@ def test_non_chinese_biography_falls_back_without_overwriting_existing_image():
         "douban",
     ]
     profile = next(changes for item, changes in context.media_servers.updates if item == "person-1")
-    assert profile == {"Overview": "豆瓣中文简介", "LockedFields": ["Path", "Overview"]}
+    assert profile == {"Overview": "豆瓣中文简介，毕业于电影学院，曾参演多部电影。", "LockedFields": ["Path", "Overview"]}
     assert context.media_servers.images == []
     context.media.search_people.assert_not_awaited()
 

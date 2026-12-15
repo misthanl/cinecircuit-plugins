@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 import json
+import asyncio
 from pathlib import PurePosixPath
 import time
 
@@ -189,13 +190,7 @@ class CloudCopyPlugin(PluginBase):
             context, storage, state, progress, source, root, same_account, destination
         )
         await self.scan_page(storage, state, progress, source, target, destination, same_account)
-        processed = 0
-        while progress["pending"] and processed < 20 and not state.get("paused", False):
-            item = progress["pending"][0]
-            await self.copy_one(context, storage, state, source, target, destination, item)
-            progress["pending"].pop(0)
-            state.set("progress", progress)
-            processed += 1
+        processed = await self._drain_pending(context, storage, state, source, target, destination, progress)
         if not progress["pending"] and not progress["folders"] and progress.get("scanning"):
             progress["last_scan"] = time.time()
             progress["scanning"] = False
@@ -208,6 +203,57 @@ class CloudCopyPlugin(PluginBase):
             "directories_remaining": len(progress["folders"]),
             "results": [manual_result] if manual_result else [],
         }
+
+    async def _drain_pending(self, context, storage, state, source, target, destination, progress):
+        pending = progress["pending"]
+        directories, seen, batch = {}, set(), []
+        for item in pending:
+            path = PurePosixPath(item["relative_path"])
+            key = (str(item["file_id"]), self.copy_version(context, item, path))
+            if key not in seen:
+                seen.add(key)
+                batch.append(item)
+        progress["pending"] = batch
+        failed = []
+        errors = []
+        processed = 0
+        # Only metadata copies in different journals and distinct target paths may overlap.
+        width = 2 if context.config.get("policy", "metadata") == "metadata" else 1
+        read_many = getattr(state, "get_many", None)
+        journals = None
+        if batch and callable(read_many):
+            keys = ["records-" + sha256(str(row["file_id"]).encode()).hexdigest()[:3] for row in batch[:20]]
+            loaded = read_many(list(dict.fromkeys(keys)))
+            if isinstance(loaded, dict):
+                journals = {key: loaded.get(key, {}) for key in keys}
+        while batch and processed + len(failed) < 20 and not state.get("paused", False):
+            group = batch[:min(width, 20 - processed - len(failed))]
+            if len(group) == 2:
+                shards = {sha256(str(row["file_id"]).encode()).hexdigest()[:3] for row in group}
+                paths = {str(PurePosixPath(row["relative_path"])).casefold() for row in group}
+                if len(shards) != 2 or len(paths) != 2:
+                    group = group[:1]
+            results = await asyncio.gather(*(
+                self.copy_one(context, storage, state, source, target, destination, item, directories, journals)
+                for item in group
+            ), return_exceptions=True)
+            for item, result in zip(group, results):
+                if isinstance(result, BaseException):
+                    if not isinstance(result, Exception):
+                        raise result
+                    failed.append(item)
+                    errors.append(result)
+                else:
+                    processed += 1
+            del batch[:len(group)]
+            # Each file has its own durable intent and receipt. Checkpoint the queue in batches.
+            if (processed + len(failed)) % 5 < len(group) or errors:
+                state.set("progress", {**progress, "pending": batch + failed})
+        progress["pending"] = batch + failed
+        if errors:
+            state.set("progress", progress)
+            raise errors[0]
+        return processed
 
     async def collect_changes(
         self, context, storage, state, progress, source, root, same_account, destination
@@ -222,7 +268,14 @@ class CloudCopyPlugin(PluginBase):
                 state.set("rescan_requested", False)
             elif progress.get("events_active"):
                 batch = await storage.changes(source)
+                seen = set()
                 for event in batch.get("events", []):
+                    if event.get("action") == "delete" or int(event.get("event_time") or 0) < progress.get("events_since", 0):
+                        continue
+                    key = (str(event.get("file_id") or ""), bool(event.get("is_dir")))
+                    if key in seen:
+                        continue
+                    seen.add(key)
                     await self.queue_event(
                         storage, progress, source, root, same_account, destination, event
                     )
@@ -284,6 +337,7 @@ class CloudCopyPlugin(PluginBase):
                 [
                     item.get("size"),
                     item.get("checksums"),
+                    *([item["revision"]] if not item.get("checksums") and item.get("revision") else []),
                     str(path),
                     context.config.get("policy", "metadata"),
                     context.config.get("followup", "none"),
@@ -304,16 +358,18 @@ class CloudCopyPlugin(PluginBase):
             policy=context.config.get("policy", "metadata"),
             max_bytes=int(float(context.config.get("max_gib") or 10) * 1024**3),
             temporary_directory=temporary_directory,
-            expected={"size": item.get("size"), "checksums": item.get("checksums", {})},
+            expected={"size": item.get("size"), "checksums": item.get("checksums", {}),
+                      **({"revision": item["revision"]} if item.get("revision") and not item.get("checksums") else {})},
         )
 
-    async def copy_one(self, context, storage, state, source, target, destination, item):
+    async def copy_one(self, context, storage, state, source, target, destination, item, directories=None, journals=None):
         path = PurePosixPath(item["relative_path"])
         if path.is_absolute() or ".." in path.parts:
             raise ValueError("源文件相对路径无效")
         identity = sha256(str(item["file_id"]).encode()).hexdigest()
         key = "records-" + identity[:3]
-        records = state.get(key, {})
+        # Consume each snapshot once. A later file in the same shard needs the updated receipts.
+        records = journals.pop(key) if journals is not None and key in journals else state.get(key, {})
         version = self.copy_version(context, item, path)
         previous = records.get(identity, {})
         if previous.get("version") == version and previous.get("status") == "copied":
@@ -327,8 +383,13 @@ class CloudCopyPlugin(PluginBase):
         ):
             return
         parent = destination
+        if directories is None:
+            directories = {}
         for name in path.parts[:-1]:
-            parent = await storage.ensure_directory(target, parent, name)
+            folder = (target, parent, name)
+            if folder not in directories:
+                directories[folder] = asyncio.ensure_future(storage.ensure_directory(target, parent, name))
+            parent = await directories[folder]
         # A crash after submission must not cause blind replay. Explicit retry
         # checks the target before writing again through the SDK.
         records[identity] = self.pending_record(previous, version, path, parent, item)

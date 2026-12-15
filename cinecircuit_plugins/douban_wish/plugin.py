@@ -1,5 +1,7 @@
 """Synchronize public Douban wish entries through the plugin SDK."""
+import asyncio
 from typing import Any
+from .._shared.rank_statistics import RunCache, processed_batch
 
 from app.modules.plugins.contracts import PluginApiRequest, PluginBase, PluginContext, PluginManifest
 from app.modules.plugins.permissions import PluginPermission
@@ -50,36 +52,53 @@ class DoubanWishPlugin(PluginBase):
         return result
 
     async def _sync(self, context: PluginContext, users: list[str], days: int, actions: list[dict[str, Any]]) -> dict[str, Any]:
-        seen: set[str] = set()
+        entries = {}
         failed = []
-        for user in users:
-            try:
-                entries = await read_user(user, days, proxy=bool(context.config.get("proxy")))
-            except Exception:
-                failed.append(user)
-                actions.append({"title": f"用户 {user}", "board": user, "status": "unknown", "reason": "feed_unavailable"})
-                continue
-            for entry in entries:
-                key = f"wish:{entry['source_id']}"
-                if key in seen:
+        cache = RunCache(context, "wish-rss-v1")
+        users = list(dict.fromkeys(users))
+        for start in range(0, len(users), 3):
+            group = users[start:start + 3]
+            responses = await asyncio.gather(*(
+                read_user(user, days, proxy=bool(context.config.get("proxy")), cache=cache)
+                for user in group
+            ), return_exceptions=True)
+            for user, rows in zip(group, responses):
+                if isinstance(rows, BaseException):
+                    if not isinstance(rows, Exception):
+                        raise rows
+                    failed.append(user)
+                    actions.append({"title": f"用户 {user}", "board": user, "status": "unknown", "reason": "feed_unavailable"})
                     continue
-                seen.add(key)
-                action = await self._admit(context, key, entry)
-                actions.append({**entry, "board": user, **action})
-        return {"candidate_count": len(seen), "updated_count": sum(row.get("status") == "subscribed" for row in actions), "failed_users": failed, "actions": actions}
+                for entry in rows:
+                    key = f"wish:{entry['source_id']}"
+                    item = entries.setdefault(key, {**entry, "accounts": []})
+                    if user not in item["accounts"]:
+                        item["accounts"].append(user)
+        cache.flush()
+        subjects = RunCache(context, "wish-subjects-v1")
+        known = processed_batch(context.items, entries)
+        for key, entry in entries.items():
+            entry["account"] = "、".join(entry["accounts"])
+            action = await self._admit(context, key, entry, known, subjects)
+            actions.append({**entry, "board": entry["account"], **action})
+        subjects.flush()
+        return {"candidate_count": len(entries), "updated_count": sum(row.get("status") == "subscribed" for row in actions), "failed_users": failed, "actions": actions}
 
     @staticmethod
-    async def _admit(context: PluginContext, key: str, entry: dict[str, Any]) -> dict[str, Any]:
-        if context.items.processed(key):
+    async def _admit(context: PluginContext, key: str, entry: dict[str, Any], known=None, subjects=None) -> dict[str, Any]:
+        if (key in known if known is not None else context.items.processed(key)):
             return {"status": "skipped", "reason": "already_processed"}
         try:
-            media = await resolve_wish(context.media, entry)
+            media = await resolve_wish(context.media, entry, cache=subjects)
             if media is None:
                 return {"status": "not_recognized", "reason": "not_recognized"}
+        except Exception:
+            return {"status": "unknown", "reason": "identity_lookup_failed"}
+        try:
             result = await context.subscriptions.create_checked(key, {**media, "subscription_origin": "豆瓣想看"})
             return {**media, **result}
         except Exception:
-            return {"status": "unknown", "reason": "identity_lookup_failed"}
+            return {"status": "unknown", "reason": "subscription_identity_lookup_failed"}
 
 
 Plugin = DoubanWishPlugin

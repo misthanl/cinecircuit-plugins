@@ -83,8 +83,20 @@ class SubtitleWorkspacePlugin(PluginBase):
             use_application_proxy=bool(context.config.get("online_use_proxy")),
         ) as client:
             service = self._online_service(client, context.config, getattr(context, "media_files", None))
+            unique = {}
             for identity in identities:
-                results.append(await self._process_event_identity(context, service, identity))
+                key = media_path_key(identity.media_path)
+                if key not in unique:
+                    unique[key] = identity
+                elif identity != unique[key]:
+                    results.append(self._event_skip_result(identity, "conflicting_event_identity", failed=0))
+                    unique[key] = None
+            work = [item for item in unique.values() if item is not None]
+            for start in range(0, len(work), 2):
+                async with asyncio.TaskGroup() as group:
+                    jobs = [group.create_task(self._process_event_identity(context, service, item))
+                            for item in work[start:start + 2]]
+                results.extend(job.result() for job in jobs)
         return await self._complete_event(context, results)
 
     async def _process_event_identity(
@@ -117,25 +129,105 @@ class SubtitleWorkspacePlugin(PluginBase):
         }
         candidate_count = eligible_count = 0
         source_errors: list[dict[str, Any]] = []
-        async for report in service.search_sequential(requests):
-            candidate_count += len(report.candidates)
-            source_errors.extend(self._error_dict(item) for item in report.errors)
-            candidates = [
-                item for item in report.candidates if item.downloadable and item.score >= threshold
-            ][:1]
-            eligible_count += len(candidates)
-            if not candidates:
-                continue
+        inventory = {}
+        deferred = []
+        seen = set()
+
+        finished = False
+
+        release = self._release_profile(identity.media_path)
+
+        def rank(item):
+            return self._candidate_rank(item, identity, context.config, release)
+
+        async def attempt_one(item):
             attempt = await save_candidates(
-                context, target, candidates, downloader=service.download
+                context, target, [item], downloader=service.download, inventory_cache=inventory
             )
             self._merge_event_attempt(outcome, attempt)
             if attempt.get("saved"):
                 outcome.pop("reason", None)
+                return True
+            return attempt.get("reason") in {"already_exists", "media_path_unavailable"} or (
+                not attempt.get("failed") and not attempt.get("skipped")
+            )
+
+        async for report in service.search_sequential(requests):
+            candidate_count += len(report.candidates)
+            source_errors.extend(self._error_dict(item) for item in report.errors)
+            candidates = []
+            for item in report.candidates:
+                key = (item.provider, getattr(item, "result_id", "") or getattr(item, "title", ""))
+                if key in seen or not item.downloadable or item.score < threshold or not getattr(item, "matched", True):
+                    continue
+                if self._identity_conflict(item, identity):
+                    continue
+                seen.add(key)
+                candidates.append(item)
+            ranked = [(rank(item), item) for item in candidates]
+            ranked.sort(key=lambda pair: pair[0], reverse=True)
+            eligible_count += len(ranked)
+            for rating, item in ranked[:3]:
+                if rating[0] < 2 and item.score < 90:
+                    deferred.append((rating, item))
+                    continue
+                if await attempt_one(item):
+                    finished = True
+                    break
+            if finished:
                 break
+        if not finished:
+            for _, item in sorted(deferred, key=lambda pair: pair[0], reverse=True):
+                if await attempt_one(item):
+                    break
         return self._event_outcome(
             identity, outcome, candidate_count, eligible_count, source_errors
         )
+
+    @staticmethod
+    def _identity_conflict(item, identity):
+        match = (getattr(item, "metadata", {}) or {}).get("identity_match") or {}
+        if isinstance(match, dict) and match.get("kind") in {"tmdb_id", "imdb_id", "douban_id"}:
+            expected = str(getattr(identity, match["kind"], "") or "").removeprefix("tt")
+            actual = str(match.get("value") or "").removeprefix("tt")
+            if expected and actual and expected != actual:
+                return True
+        fields = ("season", "episode") if identity.season is not None else ("year",)
+        return any(getattr(item, field, None) and getattr(identity, field, None)
+                   and getattr(item, field) != getattr(identity, field) for field in fields)
+
+    @staticmethod
+    def _versions(text):
+        text = re.sub(r"web[ ._-]?dl", "webdl", text)
+        text = re.sub(r"blu[ ._-]?ray", "bluray", text)
+        return set(re.findall(
+            r"(?<![a-z0-9])(?:webdl|webrip|bluray|bdrip|remux|hdtv|dvdrip|extended|"
+            r"theatrical|unrated|proper|repack|2160p|1080p|720p)(?![a-z0-9])", text
+        ))
+
+    @staticmethod
+    def _release_profile(media_path):
+        filename = Path(media_path).stem.casefold()
+        group = re.search(r"-([a-z0-9]{2,20})$", filename)
+        name = group[1] if group and group[1] not in {"dl", "ray", "rip"} else ""
+        return name, SubtitleWorkspacePlugin._versions(filename)
+
+    @staticmethod
+    def _candidate_rank(item, identity, config=None, release=None):
+        data = getattr(item, "metadata", {}) or {}
+        proof = data.get("identity_match") or {}
+        exact = isinstance(proof, dict) and proof.get("kind") in {"tmdb_id", "imdb_id", "douban_id"} and getattr(identity, proof["kind"], "")
+        priority = 3 if data.get("file_match") else 2 if exact or getattr(item, "episode", None) else 1
+        from .subtitle_priority import priority as language_priority
+        from .online_sources.base import infer_subtitle_language
+
+        group, versions = release or SubtitleWorkspacePlugin._release_profile(identity.media_path)
+        title = str(getattr(item, "title", "")).casefold()
+        matching_group = bool(group and re.search(rf"(?<![a-z0-9]){group}(?![a-z0-9])", title))
+        overlap = versions & SubtitleWorkspacePlugin._versions(title)
+        language = getattr(item, "language", "") or infer_subtitle_language(title)
+        language = str(language).replace("/en", "-en")
+        return priority, matching_group, len(overlap), -language_priority(config or {}, language), item.score
 
     @staticmethod
     def _event_outcome(
@@ -449,7 +541,14 @@ class SubtitleWorkspacePlugin(PluginBase):
         if not callable(catalog_method):
             return identities
         try:
-            catalog = await catalog_method(query="", limit=500)
+            paths = list(dict.fromkeys(identity.media_path for identity in identities))
+            read_paths = getattr(media_files, "catalog_paths", None)
+            if callable(read_paths) and 0 < len(paths) <= 100 and all(paths):
+                catalog = await read_paths(paths)
+            elif len(paths) == 1 and paths[0] and paths[0].startswith("/"):
+                catalog = await catalog_method(query=paths[0], limit=1)
+            else:
+                catalog = await catalog_method(query="", limit=500)
             if not isinstance(catalog, dict):
                 raise ValueError("目录接口未返回有效结果")
         except (OSError, TypeError, ValueError) as error:

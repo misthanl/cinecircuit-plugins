@@ -26,3 +26,28 @@ def processed(items: Any, candidate: dict[str, Any], title: str) -> bool:
         return False
     payload = legacy.get("payload")
     return isinstance(payload, dict) and _same_identity(payload, candidate)
+
+
+async def matched_batches(prepared, items, build):
+    lookup = getattr(items, "subscribed_items", None)
+    batch = []
+    async for row, task in prepared:
+        try:
+            match = await task
+        except Exception as error:
+            match = error
+        batch.append((row, build(row, match) if isinstance(match, dict) and match else match))
+        if len(batch) >= (20 if callable(lookup) else 1):
+            yield from_batch(batch, items, lookup)
+            batch = []
+    if batch:
+        yield from_batch(batch, items, lookup)
+
+
+def from_batch(batch, items, lookup):
+    keys = []
+    for row, candidate in batch:
+        if isinstance(candidate, dict) and candidate:
+            keys.extend((item_key(candidate), f"maoyan:{candidate['media_type']}:{row['title']}"))
+    loaded = lookup(keys) if keys and callable(lookup) else None
+    return batch, loaded if isinstance(loaded, dict) else items

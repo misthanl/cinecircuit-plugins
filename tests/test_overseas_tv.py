@@ -232,3 +232,56 @@ def test_repeated_runs_do_not_retain_discovery_or_detail_payloads(monkeypatch):
             assert len(ctx.state.get("latest_run_statistics")["items"]) == 1
 
     asyncio.run(repeat())
+
+
+def test_scheduled_season_cache_and_batched_lookup(monkeypatch):
+    ctx = context()
+    ctx.items.processed_keys = Mock(return_value=set())
+    async def discover_two(context, config, today, actions):
+        for key in ("42", "43"):
+            yield {"title": "Example"}, key, "Netflix"
+    def response(source, query):
+        return detail(tmdb_id=query["source_id"], seasons=[{
+            "season_number": 2, "air_date": date.today().isoformat(), "episode_count": 10}])
+    ctx.media.detail.side_effect = response
+    monkeypatch.setattr("cinecircuit_plugins.overseas_tv.plugin.discover", discover_two)
+    for _ in range(2):
+        asyncio.run(OverseasTVPlugin()._run(ctx, normalized({}), []))
+    assert ctx.media.detail.await_count == 2
+    assert ctx.items.processed_keys.call_count == 2
+    assert len(ctx.items.processed_keys.call_args.args[0]) == 2
+    ctx.trigger = "manual"
+    asyncio.run(OverseasTVPlugin()._run(ctx, normalized({"max_new": 1}), []))
+    assert ctx.media.detail.await_count == 3
+
+
+@pytest.mark.parametrize("status,ttl", [(404, 3600), (503, 600)])
+def test_season_failures_retry_after_expiry(monkeypatch, status, ttl):
+    ctx = context()
+    async def discover_one(*args):
+        yield {"title": "Example"}, "42", "Netflix"
+    monkeypatch.setattr("cinecircuit_plugins.overseas_tv.plugin.discover", discover_one)
+    error = RuntimeError()
+    error.status_code = status
+    ctx.media.detail.side_effect = error
+    import time
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    for advance, count in [(0, 1), (ttl - 1, 1), (2, 2)]:
+        now += advance
+        asyncio.run(OverseasTVPlugin()._run(ctx, normalized({}), []))
+        assert ctx.media.detail.await_count == count
+    ctx.subscriptions.create_checked.assert_not_awaited()
+
+
+def test_limit_stops_pagination_but_merges_platforms(monkeypatch):
+    ctx = context()
+    ctx.config = {"max_new": 1, "netflix_num": 60, "hbo_num": 60}
+    monkeypatch.setattr("cinecircuit_plugins.overseas_tv.plugin.datetime",
+                        SimpleNamespace(now=lambda zone: SimpleNamespace(date=lambda: TODAY)))
+    ctx.media.discover.return_value = {"items": [{"source_id": "42"}], "has_more": True}
+    result = asyncio.run(OverseasTVPlugin().run(ctx))
+    assert result["updated_count"] == 1
+    assert all(call.args[0]["page"] == 1 for call in ctx.media.discover.await_args_list)
+    assert "Netflix、HBO" in result["actions"][0]["board"]
+    ctx.media.detail.assert_awaited_once()

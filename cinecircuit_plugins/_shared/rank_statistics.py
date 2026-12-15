@@ -153,3 +153,61 @@ def media_label(kind: str, board: str) -> str:
     if kind in {"tv", "series"}:
         return "综艺" if "综艺" in board else "电视剧"
     return "未知类型"
+
+
+class RunCache:
+    """One bounded state read and at most one write per plugin run."""
+    def __init__(self, context, key, *, ttl_seconds=0):
+        import time
+        self.state = getattr(context, "state", None)
+        self.key = key
+        self.ttl_seconds = ttl_seconds
+        self.now = time.time()
+        self.manual = getattr(context, "trigger", "") == "manual" or getattr(context, "config", {}).get("clear", False)
+        raw = self.state.get(key, {}) if self.state and hasattr(self.state, "get") else {}
+        self.rows = {k: row for k, row in raw.items()
+                     if isinstance(row, list) and len(row) == 2 and isinstance(row[0], (int, float))
+                     and row[0] > self.now} if isinstance(raw, dict) else {}
+        self.changed = bool(ttl_seconds and isinstance(raw, dict) and len(self.rows) != len(raw))
+
+    def get(self, key):
+        if not self.manual and key in self.rows:
+            return self.rows[key][1]
+        return None
+
+    def put(self, key, value, seconds):
+        import json
+        row = [self.now + seconds, value]
+        if len(json.dumps(row, ensure_ascii=False).encode()) > 32000:
+            return
+        self.rows.pop(key, None)
+        self.rows[key] = row
+        self.changed = True
+
+    def flush(self):
+        import json
+        if not self.changed or not self.state or not hasattr(self.state, "set"):
+            return
+        data = {}
+        remaining = 175000
+        for key, row in reversed(list(self.rows.items())):
+            size = len(json.dumps([key, row]).encode()) + 4
+            if size <= remaining and len(data) < 384:
+                data[key] = row
+                remaining -= size
+        options = {"ttl_seconds": self.ttl_seconds} if self.ttl_seconds else {}
+        self.state.set(self.key, dict(reversed(list(data.items()))), **options)
+
+
+def processed_batch(items, keys):
+    lookup = getattr(items, "processed_keys", None)
+    if not callable(lookup):
+        return None
+    values = list(dict.fromkeys(keys))
+    known = set()
+    for start in range(0, len(values), 500):
+        rows = lookup(values[start:start + 500])
+        if not isinstance(rows, (list, set, tuple)):
+            return None
+        known.update(rows)
+    return known

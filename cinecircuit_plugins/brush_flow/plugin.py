@@ -129,9 +129,10 @@ class SiteTrafficPlugin(PluginBase):
         if not bool(context.config.get("enabled", True)):
             return {"status": "disabled", "added": 0, "tasks": 0}
         configured = self._tasks(context.config)
-        cleanup = await check_downloads(context, due_tasks(context, configured, check=True))
+        snapshot = {}
+        cleanup = await check_downloads(context, due_tasks(context, configured, check=True), snapshot)
         tasks = due_tasks(context, configured)
-        result = await self._run_tasks(context, tasks)
+        result = await self._run_tasks(context, tasks, snapshot)
         return {**result, "cleanup": cleanup}
 
     async def handle_disabled_api(self, request: PluginApiRequest, context: PluginContext) -> dict[str, Any]:
@@ -182,13 +183,13 @@ class SiteTrafficPlugin(PluginBase):
         raise KeyError("刷流插件页面操作不存在")
 
     async def _run_tasks(
-        self, context: PluginContext, tasks: list[dict[str, Any]]
+        self, context: PluginContext, tasks: list[dict[str, Any]], snapshot=None
     ) -> dict[str, Any]:
         tasks = [task for task in tasks if intake_allowed(task)]
         if not tasks:
             return {"status": "completed", "tasks": 0, "added": 0, "results": []}
         try:
-            existing_items = await owned_downloads(context)
+            existing_items = await owned_downloads(context, snapshot) if snapshot else await owned_downloads(context)
             index = await load_index(context, tasks)
             remaining = max(0, int(context.config.get("max_tasks") or 30) - len(existing_items))
         except Exception:
@@ -196,19 +197,28 @@ class SiteTrafficPlugin(PluginBase):
             raise
         added = 0
         results: list[dict[str, Any]] = []
+        feeds = {}
+        failures = []
         for task in tasks:
             try:
-                outcome = await self._run_task(context, task, existing_items, index, remaining)
-            except Exception:
-                await notify_outcomes(context, tasks, results)
+                outcome = await self._run_task(context, task, existing_items, index, remaining, feeds)
+            except Exception as error:
                 await notify_failure(context, [task], "站点读取或选种执行失败")
-                raise
+                failures.append(error)
+                results.append({"task_id": task["id"], "added": 0, "failed": 1, "status": "failed"})
+                # Refresh capacity before continuing after a partially successful dispatch.
+                if task is not tasks[-1]:
+                    existing_items = await owned_downloads(context)
+                    remaining = max(0, int(context.config.get("max_tasks") or 30) - len(existing_items))
+                continue
             if outcome is not None:
                 results.append(outcome)
                 added += outcome["added"]
                 remaining -= outcome["added"]
-        summary = {"status": "completed", "tasks": len(tasks), "added": added, "results": results}
-        await self._notify_tasks(context, tasks, results)
+        if failures and len(failures) == len(tasks):
+            raise failures[0]
+        summary = {"status": "partial" if failures else "completed", "tasks": len(tasks), "added": added, "results": results}
+        await self._notify_tasks(context, tasks, [r for r in results if r.get("status") != "failed"])
         return summary
 
     async def _task_feed(self, context, task, sites, site_id):
@@ -225,6 +235,10 @@ class SiteTrafficPlugin(PluginBase):
     async def _submit_candidates(self, context, sites, site_id, task, candidates, capacity, volume):
         task_added = 0
         task_failed = 0
+        read = getattr(context.items, "statuses", None)
+        keys = list(dict.fromkeys(self._item_key(task, item) for item in candidates))
+        known = read(keys) if keys and callable(read) and len(keys) <= 500 else None
+        seen = set()
         for item in candidates:
             if not intake_allowed(task):
                 break
@@ -234,7 +248,12 @@ class SiteTrafficPlugin(PluginBase):
             if volume is not None and (size is None or size > volume):
                 continue
             key = self._item_key(task, item)
-            if not retry_ready(context.items.get(key)):
+            if key in seen:
+                continue
+            seen.add(key)
+            if isinstance(known, dict) and key in known and known[key] != "failed":
+                continue
+            if (not isinstance(known, dict) or key in known) and not retry_ready(context.items.get(key)):
                 continue
             if not await self._add_candidate(context, sites, site_id, task, item, key):
                 recorded = context.items.get(key) or {}
@@ -334,7 +353,7 @@ class SiteTrafficPlugin(PluginBase):
         raw = f"{task.get('id')}:{item.get('id') or item.get('download_url') or item.get('title')}"
         return f"brush:{hashlib.sha256(raw.encode()).hexdigest()}"
 
-    async def _run_task(self, context, task, existing_items, index, remaining):
+    async def _run_task(self, context, task, existing_items, index, remaining, feeds=None):
         if not task.get("enabled", True):
             return None
         if remaining <= 0:
@@ -349,7 +368,14 @@ class SiteTrafficPlugin(PluginBase):
             return {"task_id": task["id"], "matched": 0, "added": 0, "reason": "达到体积上限" if volume == 0 else "达到任务数量上限"}
         sites = self._site_actions(context)
         site_id = str(task.get("site_id") or "")
-        feed = await self._task_feed(context, task, sites, site_id)
+        key = (site_id, bool(task.get("use_rss")))
+        if feeds is None:
+            feeds = {}
+        if key not in feeds:
+            if len(feeds) >= 16:
+                feeds.pop(next(iter(feeds)))
+            feeds[key] = await self._task_feed(context, task, sites, site_id)
+        feed = feeds[key]
         candidates = [
             item
             for item in feed.get("items", [])

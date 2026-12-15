@@ -43,7 +43,8 @@ def capture(context, receipt, task):
     key = identity(receipt)
     for _ in range(3):
         record = scope.get_record(key) if callable(getattr(scope, "get_record", None)) else None
-        previous = (record["value"] if record else scope.get(key, {})) or {}
+        previous = (record["value"] if record else
+                    {} if callable(getattr(scope, "get_record", None)) else scope.get(key, {})) or {}
         merged = {
             field: max(filter(lambda v: v is not None, [previous.get(field), value]), default=None)
             for field, value in values.items()
@@ -90,6 +91,13 @@ def record_execution(
 
 def records(context):
     rows = []
+    read = getattr(context.items, "active_page", None)
+    if callable(read):
+        while True:
+            page = read(["added", "paused", "deleted", "missing"], rows[-1]["id"] if rows else 0)
+            rows.extend(page)
+            if len(page) < 500:
+                return rows
     for status in ("added", "paused", "deleted", "missing"):
         offset = 0
         while True:
@@ -153,19 +161,22 @@ def _verified(receipt, task):
     )
 
 
-async def _observe(context, record, row, current):
+async def _observe(context, record, row, current, saved=None):
     receipt = record["result"]
     scope = ledger(context)
-    counters = (scope.get(identity(receipt), {}) or {}) if scope is not None else {}
+    counters = saved
     if record.get("status") in {"added", "paused"}:
         try:
             task = current.get((str(receipt["downloader_id"]), str(receipt["hash"]).casefold()))
             if task is not None and _verified(receipt, task):
-                counters = capture(context, receipt, task)
+                if not getattr(scope, "merge_counters", None) or saved is None:
+                    counters = capture(context, receipt, task)
                 _live(row, task)
         except Exception:
             row["available"] = False
-    _add_counters(row, counters)
+    if counters is None:
+        counters = scope.get(identity(receipt), {}) if scope is not None else {}
+    _add_counters(row, counters or {})
 
 
 async def build_statistics(context, tasks, *, live=True):
@@ -183,7 +194,33 @@ async def build_statistics(context, tasks, *, live=True):
         {**(r.get("payload") or {}), **(r.get("result") or {}), "id": r.get("item_key", "")}
         for r in context.items.list(200, status="execution")
     ]
-    for record in records(context):
+    scope = ledger(context)
+    read = getattr(scope, "get_many", None)
+    history_rows = records(context)
+    counters = {}
+    for i, record in enumerate(history_rows):
+        if i % 20 == 0 and callable(read):
+            group = history_rows[i:i+20]
+            merge = getattr(scope, "merge_counters", None)
+            updates = {}
+            keys = []
+            for item in group:
+                receipt = item.get("result") or {}
+                key = identity(receipt)
+                task = current.get((str(receipt.get("downloader_id")), str(receipt.get("hash")).casefold()))
+                if (callable(merge) and item.get("status") in {"added", "paused"} and task
+                        and receipt.get("ownership_verified") and _verified(receipt, task)):
+                    updates[key] = {"uploaded": number(task.get("uploaded_bytes")), "downloaded": number(task.get("downloaded"))}
+                else:
+                    keys.append(key)
+            counters = read(keys) if keys else {}
+            if updates:
+                try:
+                    counters.update(merge(updates))
+                except Exception:
+                    counters.update(read(list(updates)))
+                    for item_row in rows.values():
+                        item_row["available"] = False
         receipt = record.get("result") or {}
         task_id = str(receipt.get("brush_task_id") or "")
         if not receipt.get("ownership_verified") or not all(
@@ -204,7 +241,7 @@ async def build_statistics(context, tasks, *, live=True):
                 }
             )
             rows[task_id]["removed"] = True
-        await _observe(context, record, rows[task_id], current)
+        await _observe(context, record, rows[task_id], current, counters.get(key, {}) if callable(read) else None)
     return {
         "tasks": list(rows.values()),
         "history": sorted(history, key=lambda row: row.get("timestamp", 0), reverse=True)[:200],

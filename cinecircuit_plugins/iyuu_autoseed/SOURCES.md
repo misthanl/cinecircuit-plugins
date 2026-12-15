@@ -11,6 +11,6 @@ services are replaced by the public CC SDK.
 All 19 upstream configuration capabilities are represented. `notify` is named
 `notification_enabled`. Site authentication and torrent bytes stay in CC; the
 plugin receives opaque references and safe file metadata. Failed batches are
-isolated, transient errors retry, permanent 404/410 results can be cleared, and
-caches have a 10000-entry budget per namespace. Random tags are not generated.
+isolated and failures retry with backoff. The error cache expires after 24 hours
+and holds at most 10000 entries. Random tags are not generated.
 Brush-flow sources are excluded in this first release.

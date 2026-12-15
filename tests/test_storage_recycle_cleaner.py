@@ -47,3 +47,18 @@ def test_safety_key_is_secret_and_schedule_defaults_off():
     assert fields["storage_id"]["description_display"] == "hidden"
     assert fields["password"]["description_display"] == "hidden"
     assert StorageRecycleCleanerPlugin.manifest.frontend_module == "frontend.js"
+
+
+def test_existing_cleanup_lease_prevents_second_request():
+    ctx = context({"storage_id": "one", "confirm_permanent": True})
+    ctx.state = SimpleNamespace(get_record=lambda key: {"version": 1})
+    assert asyncio.run(StorageRecycleCleanerPlugin().run(ctx))["reason"] == "already_running"
+    ctx.sdk.require.assert_not_called()
+
+
+def test_accepted_is_not_reported_as_verified_empty():
+    ctx = context({"storage_id": "one", "confirm_permanent": True, "notification_enabled": True})
+    ctx.sdk.require.return_value.clear_recycle_bin.return_value = {"ok": True, "outcome": "accepted"}
+    result = asyncio.run(StorageRecycleCleanerPlugin().run(ctx))
+    assert not result["cleared"]
+    assert "已受理" in ctx.notifications.send.call_args.args[1]

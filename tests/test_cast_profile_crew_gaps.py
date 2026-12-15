@@ -13,7 +13,7 @@ def test_chinese_crew_missing_image_is_filled_and_reused(kind, condition):
     context = _context()
     context.config["condition"] = condition
     context.media_servers.item_metadata = AsyncMock(return_value={
-        "name": "中文人物", "overview": "中文简介", "provider_ids": {"Tmdb": "7"},
+        "name": "中文人物", "overview": "中文简介，毕业于电影学院，曾参演多部电影。", "provider_ids": {"Tmdb": "7"},
     })
     context.media.person_detail = AsyncMock(return_value={"profile": "https://image.example/person.jpg"})
     context.media.detail = AsyncMock()
@@ -60,7 +60,7 @@ def test_biography_obeys_switch_without_changing_out_of_scope_name(biography_ena
     context.media_servers.item_metadata = AsyncMock(return_value={
         "name": "English Writer", "has_primary_image": True, "provider_ids": {"Tmdb": "7"},
     })
-    context.media.person_detail = AsyncMock(return_value={"name": "中文名字", "biography": "中文简介"})
+    context.media.person_detail = AsyncMock(return_value={"name": "中文名字", "biography": "中文简介，毕业于电影学院，曾参演多部电影。"})
     plugin, state = CastProfileEnricherPlugin(), _RunState()
     asyncio.run(plugin._process_media(context, state, "server-1", {"people": [
         {"Id": "1", "Name": "English Writer", "Type": "Writer"},

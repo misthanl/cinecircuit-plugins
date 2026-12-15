@@ -40,13 +40,18 @@ function newSubmissionId(){
  return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
 }
 let refreshTimer:ReturnType<typeof setTimeout>|undefined;let disposed=false;
-function dispose(){releaseBounds?.();disposed=true;clearTimeout(refreshTimer);}
+function dispose(){document.removeEventListener("visibilitychange", visibilityChanged);releaseBounds?.();disposed=true;clearTimeout(refreshTimer);}
 const temporaryDirectoryConfigured=ref(false);
 const policies=computed(()=>[{title:'仅使用已有校验信息',value:'metadata'},...(temporaryDirectoryConfigured.value ? [{title:'允许读取源文件验证秒传',value:'verify'},{title:'允许服务器中转上传',value:'relay'}] : [])]);
 const followups=[{title:'仅复制',value:'none'},{title:'交接整理',value:'organize'},{title:'同步本批文件',value:'sync'}];
 const storageNames=computed(()=>Object.fromEntries(storages.value.map(row=>[row.id,row.name])));
 const name=(id:string)=>storageNames.value[id] || id;
-async function load(){clearTimeout(refreshTimer);loading.value=true;try{batches.value=(await props.request<{items:Batch[]}>('/plugins/cloud-copy/api/batches')).items;}catch (cause) {error.value=pluginErrorFallback(cause, '批次记录读取失败，请刷新重试');}finally{loading.value=false;if(!disposed && (recordsOpen.value || busy.value || batches.value.some(row=>['queued','running'].includes(row.status))))refreshTimer=setTimeout(()=>void load(),5000);}}
+function visibilityChanged(){
+  clearTimeout(refreshTimer);
+  if(!document.hidden && !disposed && !loading.value && (recordsOpen.value || busy.value || batches.value.some(row=>['queued','running'].includes(row.status)))) void load();
+}
+onMounted(()=>document.addEventListener("visibilitychange",visibilityChanged));
+async function load(){clearTimeout(refreshTimer);loading.value=true;try{batches.value=(await props.request<{items:Batch[]}>('/plugins/cloud-copy/api/batches')).items;}catch (cause) {error.value=pluginErrorFallback(cause, '批次记录读取失败，请刷新重试');}finally{loading.value=false;if(!disposed && !document.hidden && (busy.value || batches.value.some(row=>['queued','running'].includes(row.status))))refreshTimer=setTimeout(()=>void load(),5000);}}
 async function submit(){
  if(busy.value || !source.value.selected.length || !target.value.storage)return;
  busy.value=true;error.value='';recordsOpen.value=true;void load();

@@ -75,6 +75,9 @@ async def canonical(context, row, kind):
     candidates = {(item.get("media_type"), str(item["source_id"])): item for item in result.get("items", [])
                   if item.get("source_key") == "tmdb" and item.get("source_id")
                   and item.get("media_type") in media_types(kind) and same_title(item, title)}
+    expected = year_of(row)
+    if expected:
+        candidates = {k: item for k, item in candidates.items() if not year_of(item) or year_of(item) == expected}
     if len(candidates) > 6:
         return None
     semaphore = asyncio.Semaphore(3)
@@ -83,6 +86,14 @@ async def canonical(context, row, kind):
         for item in candidates.values()
     ))
     confirmed = [item for item in matches if item]
+    if len(confirmed) > 1 and len({m["media_type"] for m in confirmed}) == 1 and not title_context(row)["season"]:
+        dates = [str(m.get("first_air_date") or m.get("release_date") or m.get("date") or year_of(m))[:10] for m in confirmed]
+        if all(re.fullmatch(r"[1-9]\d{3}(-\d{2}-\d{2})?", d) for d in dates):
+            recent = [m for m, d in zip(confirmed, dates) if d[:4] == max(dates)[:4]]
+            if len(recent) == 1:
+                return recent[0]
+            if all(len(d) == 10 for d in dates) and dates.count(max(dates)) == 1:
+                return confirmed[dates.index(max(dates))]
     if title_context(row)["season"] and len(confirmed) == 1:
         confirmed[0] = {**confirmed[0], "requested_season": 1}
     if len(confirmed) == 1:

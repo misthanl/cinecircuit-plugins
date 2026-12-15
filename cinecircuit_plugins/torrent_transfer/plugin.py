@@ -5,7 +5,7 @@ from .._shared.seeding import (
     complete,
     excluded,
     labels,
-    inventory,
+    inventory, statuses, target_index,
     key_for,
     payload_for,
     record,
@@ -17,7 +17,7 @@ from .._shared.seeding import (
     notify,
 )
 from .schema import schema
-from .path_mapping import mapped_save_path
+from .path_mapping import mapped_save_path, mapping
 
 
 class TorrentTransferPlugin(PluginBase):
@@ -74,15 +74,23 @@ class TorrentTransferPlugin(PluginBase):
         if not source_id or not target_id or source_id == target_id:
             raise ValueError("请选择不同的源下载器和目标下载器")
         result: dict[str, Any] = {"status": "completed", "added": 0, "skipped": 0, "failed": 0}
+        candidates = {}
         for source in await inventory(sdk, source_id):
-            if not self.selected(source, config):
-                continue
-            key = key_for(source_id, source["hash"], source["added_on"], target_id)
-            previous = context.items.get(key)
-            if previous and previous["status"] not in ("failed", "missing"):
-                result["skipped"] += 1
-                continue
-            await self.transfer_one(context, sdk, source, target_id, key, result)
+            if self.selected(source, config):
+                key = key_for(source_id, source["hash"], source["added_on"], target_id)
+                candidates.setdefault(key, source)
+        previous = statuses(context.items, list(candidates))
+        pending = [(key, row) for key, row in candidates.items()
+                   if previous.get(key) in (None, "failed", "missing", "duplicate", "waiting_target", "target_error")]
+        result["skipped"] += len(candidates) - len(pending)
+        if pending:
+            try:
+                index = await target_index(sdk, target_id, [row["hash"] for _, row in pending])
+            except Exception:
+                index = None
+            paths = mapping(config)
+            for key, source in pending:
+                await self.transfer_one(context, sdk, source, target_id, key, result, index, previous.get(key), paths)
         return result
 
     async def handle_api(self, request, context):
@@ -101,12 +109,12 @@ class TorrentTransferPlugin(PluginBase):
             return await check_queue(context, context.sdk.require("torrents", min_version=1))
         raise KeyError("不支持的插件操作")
 
-    async def transfer_one(self, context, sdk, source, target_id, key, result):
+    async def transfer_one(self, context, sdk, source, target_id, key, result, index=None, previous=None, paths=None):
         try:
-            if await self.skip_duplicate(context, sdk, source, target_id, key):
+            if await self.skip_duplicate(context, sdk, source, target_id, key, index, previous):
                 result["skipped"] += 1
                 return
-            await self.submit_one(context, sdk, source, target_id, key, result)
+            await self.submit_one(context, sdk, source, target_id, key, result, paths)
         except Exception as error:
             # Preserve a queued receipt if submission succeeded but checking failed.
             current = context.items.get(key)
@@ -122,27 +130,34 @@ class TorrentTransferPlugin(PluginBase):
                 record(context, key, "failed", payload_for(source), {"error": error_text(error)})
             result["failed"] += 1
 
-    async def skip_duplicate(self, context, sdk, source, target_id, key):
+    async def skip_duplicate(self, context, sdk, source, target_id, key, index=None, previous=None):
         config = context.config
         source_id = source["downloader_id"]
-        existing = await sdk.inspect(target_id, source["hash"])
+        existing = index.get(source["hash"].casefold()) if index is not None else await sdk.inspect(target_id, source["hash"])
+        if existing and index is not None and config.get("deleteduplicate") and complete(existing):
+            existing = await sdk.inspect(target_id, source["hash"], added_on=existing["added_on"])
         if existing:
-            if config.get("deleteduplicate") and complete(existing):
+            if (config.get("deleteduplicate") and complete(existing)
+                    and existing.get("downloader_id") == target_id
+                    and str(existing.get("hash", "")).casefold() == source["hash"].casefold()):
                 await sdk.operate(source_id, source["hash"], "remove", added_on=source["added_on"])
+            status = "duplicate" if complete(existing) else ("target_error" if existing.get("errored") else "waiting_target")
+            if status == previous:
+                return True
             record(
                 context,
                 key,
-                "duplicate",
+                status,
                 payload_for(source),
                 {"target_downloader": target_id},
             )
             return True
         return False
 
-    async def submit_one(self, context, sdk, source, target_id, key, result):
+    async def submit_one(self, context, sdk, source, target_id, key, result, paths=None):
         config = context.config
         source_id = source["downloader_id"]
-        target_path = mapped_save_path(source["save_path"], config)
+        target_path = mapped_save_path(source["save_path"], config, paths)
         exported = await sdk.export(
             source_id,
             source["hash"],

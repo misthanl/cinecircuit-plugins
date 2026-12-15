@@ -46,6 +46,7 @@ class OnlineSubtitleService:
         retries: int = 1,
     ):
         self.sources = tuple(sources)
+        self._source_locks = {source.name: asyncio.Lock() for source in self.sources}
         self.timeout = max(0.01, timeout)
         # Download includes detail pages, ticket negotiation and the file body.
         # Leave headroom for preview preparation within the action's 70s API limit.
@@ -70,7 +71,8 @@ class OnlineSubtitleService:
         """Search the next configured source only when the caller requests it."""
         plans = (requests,) if isinstance(requests, SearchRequest) else tuple(requests)
         for source in self.sources:
-            result, tagged = await self._bounded_source_search(source, plans)
+            async with self._source_locks[source.name]:
+                result, tagged = await self._bounded_source_search(source, plans)
             yield SearchReport(merge_and_rank(tagged), (result,))
 
     async def _bounded_source_search(
@@ -231,7 +233,8 @@ class OnlineSubtitleService:
                 ),
             )
         try:
-            return await asyncio.wait_for(source.download(candidate), timeout=self.download_timeout)
+            async with self._source_locks[source.name]:
+                return await asyncio.wait_for(source.download(candidate), timeout=self.download_timeout)
         except TimeoutError:
             return DownloadResult(
                 candidate.provider,

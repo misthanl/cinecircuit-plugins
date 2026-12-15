@@ -83,21 +83,49 @@ async def read_rss(context: Any, addresses: list[str]) -> list[dict[str, Any]]:
     if not addresses:
         return []
     rsshub = str(context.config.get("rsshub") or "https://rsshub.app").rstrip("/")
+    from hashlib import sha256
+    from .._shared.rank_statistics import RunCache
+    cache = RunCache(context, "board-rss-v1", ttl_seconds=3600)
     output = []
+    failed = 0
     async with http_client(
         timeout=25, follow_redirects=True, use_application_proxy=bool(context.config.get("proxy"))
     ) as client:
-        for address in addresses:
+        for address in dict.fromkeys(addresses):
             url = (
                 address
                 if address.startswith(("http://", "https://"))
                 else f"{rsshub}/{address.lstrip('/')}"
             )
-            response = await client.get(url)
-            response.raise_for_status()
-            root = ET.fromstring(response.content)
-            for entry in list(root.findall(".//item")) + list(root.findall(".//{*}entry")):
-                item = await resolve_entry(context.media, entry)
-                if item:
-                    output.append({**item, "board": "自定义 RSS 榜单"})
+            key = sha256(url.encode()).hexdigest()
+            prior = cache.get(key) or {}
+            headers = {k: v for k, v in (("If-None-Match", prior.get("etag")),
+                       ("If-Modified-Since", prior.get("modified"))) if v}
+            try:
+                response = await client.get(url, headers=headers) if headers else await client.get(url)
+                if getattr(response, "status_code", 200) == 304 and prior:
+                    output.extend(prior["rows"])
+                    continue
+                response.raise_for_status()
+                digest = sha256(response.content).hexdigest()
+                if prior.get("digest") == digest:
+                    output.extend(prior["rows"])
+                    continue
+                root = ET.fromstring(response.content)
+                entries = list(root.findall(".//item")) + list(root.findall(".//{*}entry"))
+                rows = []
+                for entry in entries:
+                    item = await resolve_entry(context.media, entry)
+                    if item:
+                        rows.append({**item, "board": "自定义 RSS 榜单"})
+                output.extend(rows)
+                if entries and len(rows) == len(entries):
+                    meta = getattr(response, "headers", {})
+                    cache.put(key, {"etag": meta.get("etag"), "modified": meta.get("last-modified"),
+                                    "digest": digest, "rows": rows}, 3600)
+            except Exception:
+                failed += 1
+    cache.flush()
+    if failed and failed == len(set(addresses)):
+        raise RuntimeError("RSS 榜单读取失败")
     return output

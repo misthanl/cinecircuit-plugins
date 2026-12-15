@@ -2,10 +2,12 @@
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import re
+from hashlib import sha256
 from typing import Any
 from xml.etree import ElementTree as ET
 
 from app.modules.plugins.runtime_services import http_client
+from .._shared.season_title import explicit_season as explicit_season
 
 
 def user_ids(value: Any) -> list[str]:
@@ -18,7 +20,7 @@ def user_ids(value: Any) -> list[str]:
     return users
 
 
-def parse_feed(content: bytes, user: str, days: int, now: datetime) -> list[dict[str, Any]]:
+def parse_feed(content: bytes, user: str, days: int, now: datetime, *, dated=False) -> list[dict[str, Any]]:
     if len(content) > 2 * 1024 * 1024:
         raise ValueError("豆瓣动态内容过大")
     root = ET.fromstring(content)
@@ -39,6 +41,8 @@ def parse_feed(content: bytes, user: str, days: int, now: datetime) -> list[dict
         title = title[2:].strip(" ：:《》")
         if title:
             output.append({"title": title, "source_id": match[1], "account": user})
+            if dated:
+                output[-1]["published"] = entry_text(entry, "pubDate") or entry_text(entry, "published") or entry_text(entry, "updated")
     return output
 
 
@@ -57,20 +61,43 @@ def recent(value: Any, days: int, now: datetime) -> bool:
         return False
 
 
-async def read_user(user: str, days: int, *, proxy: bool) -> list[dict[str, Any]]:
-    async with http_client(timeout=25, follow_redirects=False, headers={"User-Agent": "Mozilla/5.0"}, use_application_proxy=proxy) as client:
+async def read_user(user: str, days: int, *, proxy: bool, cache=None) -> list[dict[str, Any]]:
+    key = sha256(f"{user}:{days}:{proxy}".encode()).hexdigest()
+    previous = (cache.get(key) if cache else None) or {}
+    headers = {"User-Agent": "Mozilla/5.0"}
+    if previous.get("etag"):
+        headers["If-None-Match"] = previous["etag"]
+    if previous.get("modified"):
+        headers["If-Modified-Since"] = previous["modified"]
+    async with http_client(timeout=25, follow_redirects=False, headers=headers, use_application_proxy=proxy) as client:
         response = await client.get(f"https://www.douban.com/feed/people/{user}/interests")
-        response.raise_for_status()
-        return parse_feed(response.content, user, days, datetime.now(timezone.utc))
+        now = datetime.now(timezone.utc)
+        if response.status_code == 304 and previous:
+            rows = previous["rows"]
+        else:
+            response.raise_for_status()
+            digest = sha256(response.content).hexdigest()
+            rows = (previous["rows"] if previous.get("digest") == digest
+                    else parse_feed(response.content, user, days, now, dated=True))
+            if cache:
+                updated = {"etag": response.headers.get("etag"), "modified": response.headers.get("last-modified"),
+                           "digest": digest, "rows": rows}
+                if previous != updated:
+                    cache.put(key, updated, 86400)
+        return [{k: v for k, v in row.items() if k != "published"}
+                for row in rows if recent(row["published"], days, now)]
 
 
-async def resolve_wish(media: Any, entry: dict[str, Any]) -> dict[str, Any] | None:
+async def resolve_wish(media: Any, entry: dict[str, Any], *, cache=None) -> dict[str, Any] | None:
     # RSS already supplies an exact subject ID; keyword suggestions may omit it.
-    detail = await media.detail("douban", {
-        "source_id": entry["source_id"], "media_type": "movie",
-        "include_extensions": False, "include_library": False,
-        "include_credits": False, "include_recommendations": False,
-    })
+    key = "subject:" + str(entry["source_id"])
+    detail = cache.get(key) if cache else None
+    if detail is None:
+        detail = await media.detail("douban", {
+            "source_id": entry["source_id"], "media_type": "movie",
+            "include_extensions": False, "include_library": False,
+            "include_credits": False, "include_recommendations": False,
+        })
     if not isinstance(detail, dict) or detail.get("source_key") != "douban":
         return None
     if str(detail.get("source_id") or "") != entry["source_id"]:
@@ -79,6 +106,11 @@ async def resolve_wish(media: Any, entry: dict[str, Any]) -> dict[str, Any] | No
     if kind not in ("movie", "tv") or not detail.get("title"):
         return None
     # This gateway follows the configured recognition source, which may be TMDB.
+    # Keep account, requested season and configured identity provider out of this shared detail.
+    if cache and cache.get(key) is None:
+        cache.put(key, {field: detail.get(field) for field in (
+            "source_key", "source_id", "media_type", "title", "original_title"
+        )}, 3600)
     identity = await media.resolve_identity(source="douban", source_id=entry["source_id"], media_type=kind)
     if not isinstance(identity, dict) or identity.get("media_type") != kind:
         return None
@@ -92,29 +124,3 @@ async def resolve_wish(media: Any, entry: dict[str, Any]) -> dict[str, Any] | No
         if season:
             candidate["season"] = season
     return candidate
-
-
-def explicit_season(*titles: Any) -> str | None:
-    seasons: set[int] = set()
-    for title in titles:
-        text = str(title or "")
-        for value in re.findall(r"第\s*([0-9零〇一二两三四五六七八九十百]+)\s*季", text):
-            if value.isascii() and value.isdigit():
-                seasons.add(int(value))
-            else:
-                digits = dict(zip("零〇一二两三四五六七八九", (0, 0, 1, 2, 2, 3, 4, 5, 6, 7, 8, 9)))
-                total = current = 0
-                for char in value:
-                    if char in "十百":
-                        total += (current or 1) * (10 if char == "十" else 100)
-                        current = 0
-                    else:
-                        current = current * 10 + digits[char]
-                seasons.add(total + current)
-        seasons.update(int(value) for value in re.findall(r"\bSeason\s+(\d+)\b", text, re.I))
-    if not seasons:
-        return None
-    if len(seasons) != 1 or min(seasons) <= 0:
-        # The host rejects this explicit conflict as season_ambiguous.
-        return "ambiguous"
-    return f"S{next(iter(seasons)):02d}"

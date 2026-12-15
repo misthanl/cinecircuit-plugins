@@ -249,67 +249,65 @@ def test_brush_flow_adds_matching_torrents_once() -> None:
     context.downloads.add_torrent.assert_awaited_once()
 
 
-def test_auto_signin_retries_only_matching_transient_failures() -> None:
-    signer = AsyncMock(
-        side_effect=[
-            RuntimeError("connection timeout"),
-            {"ok": True, "message": "签到成功"},
-        ]
+def test_auto_signin_delays_one_retry_only_for_matching_sites():
+    records = {}
+    def record(key, status, **values):
+        records[key] = {"status": status, **values}
+
+    sites = SimpleNamespace(
+        sign_in=AsyncMock(side_effect=[RuntimeError("HTTP 502"), {"ok": True},
+                                       RuntimeError("HTTP 404"), {"ok": True}]),
+        configurations=AsyncMock(return_value={"items": [{"id": i} for i in "abc"]}),
     )
     context = SimpleNamespace(
-        config={
-            "enabled": True,
-            "sign_sites": ["site-1"],
-            "retry_keyword": "timeout",
-            "notification_enabled": False,
-        },
-        sites=SimpleNamespace(sign_in=signer, check=AsyncMock()),
-        items=SimpleNamespace(record=Mock()),
+        config={"sign_sites": list("abc"), "retry_keyword": "502|404", "notification_enabled": True},
+        sites=sites, items=SimpleNamespace(get=records.get, record=record),
+        jobs=SimpleNamespace(schedule_event=Mock(return_value=True)),
         notifications=SimpleNamespace(send=AsyncMock()),
     )
-
     result = asyncio.run(SiteCheckinPlugin().run(context))
-
+    assert result["updated_count"] == 1 and sites.sign_in.await_count == 3
+    args, kwargs = context.jobs.schedule_event.call_args
+    assert kwargs["delay_seconds"] == 3600 and kwargs["survive_restart"]
+    assert args[1]["entries"] == [["sign", "a"]]
+    event = SimpleNamespace(type=args[0], data=args[1])
+    result = asyncio.run(SiteCheckinPlugin().on_event(event, context))
     assert result["updated_count"] == 1
-    assert signer.await_count == 2
+    assert "重试成功" in context.notifications.send.await_args.args[1]
+    asyncio.run(SiteCheckinPlugin().on_event(event, context))
+    assert sites.sign_in.await_count == 4
+    context.jobs.schedule_event.assert_called_once()
 
 
-def test_auto_signin_retries_each_matching_site_only_once_per_local_day() -> None:
-    stored: dict[str, object] = {}
-    signer = AsyncMock(
-        side_effect=[
-            RuntimeError("connection timeout"),
-            RuntimeError("connection timeout"),
-            RuntimeError("connection timeout"),
-            RuntimeError("connection timeout"),
-            {"ok": True, "message": "签到成功"},
-        ]
-    )
-    state = SimpleNamespace(
-        get=lambda key, default=None: stored.get(key, default),
-        set=lambda key, value: stored.__setitem__(key, value),
-    )
+def test_auto_signin_limits_gateway_failure_to_one_retry_across_modes():
+    records = {}
+    def record(key, status, **values):
+        records[key] = {"status": status, **values}
+
     context = SimpleNamespace(
-        config={
-            "enabled": True,
-            "sign_sites": ["site-1"],
-            "retry_keyword": "timeout",
-            "notification_enabled": False,
-        },
-        sites=SimpleNamespace(sign_in=signer, check=AsyncMock()),
-        items=SimpleNamespace(record=Mock()),
+        config={"login_sites": ["pts"], "sign_sites": ["pts"], "retry_keyword": "502",
+                "notification_enabled": True},
+        sites=SimpleNamespace(check=AsyncMock(side_effect=RuntimeError("HTTP 502")),
+                              sign_in=AsyncMock(),
+                              configurations=AsyncMock(return_value={"items": [{"id": "pts"}]})),
+        items=SimpleNamespace(get=records.get, record=record),
+        jobs=SimpleNamespace(schedule_event=Mock(return_value=True)),
         notifications=SimpleNamespace(send=AsyncMock()),
-        state=state,
     )
-
     asyncio.run(SiteCheckinPlugin().run(context))
     asyncio.run(SiteCheckinPlugin().run(context))
-    assert signer.await_count == 3
-
-    stored["daily_keyword_retries"] = {"day": "1900-01-01", "keys": ["sign:site-1"]}
-    final = asyncio.run(SiteCheckinPlugin().run(context))
-    assert signer.await_count == 5
-    assert final["updated_count"] == 1
+    context.sites.check.assert_awaited_once()
+    context.notifications.send.assert_not_awaited()
+    args = context.jobs.schedule_event.call_args.args
+    event = SimpleNamespace(type=args[0], data=args[1])
+    asyncio.run(SiteCheckinPlugin().on_event(event, context))
+    asyncio.run(SiteCheckinPlugin().run(context))
+    context.jobs.schedule_event.assert_called_once()
+    assert context.sites.check.await_count == 2
+    context.sites.sign_in.assert_not_awaited()
+    context.notifications.send.assert_awaited_once()
+    assert "重试失败" in context.notifications.send.await_args.args[1]
+    assert all(item["result"]["retry_count"] == 1 for item in records.values())
 
 
 def test_auto_signin_notifications_use_site_names_and_include_login_results() -> None:

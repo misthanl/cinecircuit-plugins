@@ -1,10 +1,14 @@
-from .._shared.seeding import map_path
+from .._shared.seeding import compile_paths, apply_paths
 
 
-def mapped_save_path(path, config):
+def mapped_save_path(path, config, paths=None):
+    return apply_paths(path, paths if paths is not None else mapping(config))
+
+
+def mapping(config):
     mappings = str(config.get("path_mappings") or "").strip()
     if not mappings:
-        return map_path(path, config.get("frompath"), config.get("topath"))
+        return compile_paths(config.get("frompath"), config.get("topath"))
     sources, targets = [], []
     for index, line in enumerate(mappings.splitlines(), 1):
         if not line.strip():
@@ -16,4 +20,4 @@ def mapped_save_path(path, config):
             raise ValueError(f"保存目录映射第 {index} 行的源目录和目标目录不能为空")
         sources.append(source)
         targets.append(target)
-    return map_path(path, "\n".join(sources), "\n".join(targets))
+    return compile_paths("\n".join(sources), "\n".join(targets))

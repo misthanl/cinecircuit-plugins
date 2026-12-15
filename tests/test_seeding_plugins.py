@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from cinecircuit_plugins.torrent_transfer.plugin import TorrentTransferPlugin
 from cinecircuit_plugins.iyuu_autoseed.plugin import IyuuAutoSeedPlugin
-from cinecircuit_plugins._shared.seeding import check_queue, map_path, queue, complete, key_for
+from cinecircuit_plugins._shared.seeding import check_queue, map_path, key_for
 
 SOURCE = {
     "name": "Generic data",
@@ -257,7 +257,8 @@ def test_iyuu_refuses_mismatching_files_and_records_retryable_failure():
     )
     sdk.submit.assert_not_awaited()
     assert outcome["failed"] == 1
-    assert plugin.cached(ctx, key_for("target", "b" * 40))
+    key = key_for("target", "b" * 40)
+    assert key in plugin.blocked(ctx, [key])
 
 
 def test_skip_verification_is_only_effective_for_qbittorrent():
@@ -369,3 +370,83 @@ def test_scheduled_disabled_plugin_never_starts_pending_tasks():
     assert asyncio.run(TorrentTransferPlugin().run(ctx))["status"] == "idle"
     sdk.inspect.assert_not_awaited()
     sdk.operate.assert_not_awaited()
+
+
+def test_iyuu_verification_without_success_cache_allows_deleted_target_recovery():
+    ctx, sdk = fixture()
+    plugin = IyuuAutoSeedPlugin()
+    identity = "b" * 40
+    key = key_for("target", identity)
+    files = [{"name": "one", "size": 123}]
+    sdk.site_torrent = AsyncMock(return_value={"torrent_ref": "ref", "files": files})
+    sdk.submit.return_value = {**RECEIPT, "hash": identity}
+    sdk.inspect.side_effect = [None, {**SOURCE, "files": files},
+                               {**SOURCE, "hash": identity, "downloader_id": "target", "added_on": 20}]
+    result = {"added": 0, "failed": 0, "skipped": 0}
+    asyncio.run(plugin.seed_one(ctx, sdk, SOURCE, "target", {"id": "s"},
+                                {"info_hash": identity, "torrent_id": 1}, result))
+    assert not plugin.caches(ctx)[0].get(key)
+    assert key in plugin.blocked(ctx, [key])
+    asyncio.run(plugin.handle_api(SimpleNamespace(action="check", method="POST"), ctx))
+    assert ctx.items.get(key)["status"] in {"seeding", "paused"}
+    assert not plugin.caches(ctx)[0].get(key)
+    plugin.caches(ctx)[0].set(key, {"legacy": True})
+    assert key not in plugin.blocked(ctx, [key])
+    result = asyncio.run(plugin.handle_api(SimpleNamespace(action="clear-cache", method="POST"), ctx))
+    assert result["cleared"] == 1
+    assert ctx.items.get(key)["status"] in {"seeding", "paused"}
+
+
+def test_empty_seed_inventory_skips_iyuu_initialization():
+    ctx, sdk = fixture()
+    ctx.config.update(downloaders=["source"])
+    sdk.inventory.return_value = {"items": [], "total": 0}
+    plugin = IyuuAutoSeedPlugin()
+    plugin.client_factory = Mock()
+    asyncio.run(plugin.reseed(ctx, sdk))
+    plugin.client_factory.assert_not_called()
+
+
+def test_transfer_rechecks_incomplete_target_and_recovers_if_removed():
+    ctx, sdk = fixture()
+    sdk.inspect.side_effect = [{**SOURCE, "progress": 5}, None]
+    plugin = TorrentTransferPlugin()
+    asyncio.run(plugin.transfer(ctx, sdk))
+    assert ctx.items.list(1)[0]["status"] == "waiting_target"
+    asyncio.run(plugin.transfer(ctx, sdk))
+    sdk.submit.assert_awaited_once()
+
+
+def test_transfer_batch_checks_target_once_and_reads_history_once():
+    ctx, sdk = fixture()
+    rows = [dict(SOURCE, hash=f"{i:040x}") for i in range(50)]
+    sdk.inventory.side_effect = [{"items": rows, "total": len(rows)},
+                                 {"items": [dict(row, downloader_id="target") for row in rows], "total": len(rows)}]
+    ctx.items.statuses = Mock(return_value={})
+    result = asyncio.run(TorrentTransferPlugin().transfer(ctx, sdk))
+    assert result["skipped"] == len(rows)
+    ctx.items.statuses.assert_called_once()
+    assert sdk.inventory.await_count == 2
+    sdk.inspect.assert_not_awaited()
+    sdk.submit.assert_not_awaited()
+
+
+def test_transfer_prefers_filtered_hashes_over_large_inventory():
+    ctx, sdk = fixture()
+    rows = [dict(SOURCE, hash=f"{i:040x}") for i in range(50)]
+    sdk.inventory.return_value = {"items": rows, "total": len(rows)}
+    sdk.inspect_many = AsyncMock(return_value={r["hash"]: dict(r, downloader_id="target") for r in rows})
+    result = asyncio.run(TorrentTransferPlugin().transfer(ctx, sdk))
+    assert result["skipped"] == 50
+    sdk.inventory.assert_awaited_once()
+    sdk.inspect_many.assert_awaited_once_with("target", [r["hash"] for r in rows])
+    sdk.inspect.assert_not_awaited()
+
+
+def test_iyuu_rejects_empty_and_duplicated_paths():
+    ctx, sdk = fixture()
+    for files in ([], [{"name": "a", "size": 5}]*2):
+        sdk.site_torrent = AsyncMock(return_value={"files": files})
+        sdk.inspect.return_value = {**SOURCE, "files": files}
+        with pytest.raises(ValueError):
+            asyncio.run(IyuuAutoSeedPlugin().matched_torrent(sdk, SOURCE, {"id": "site"}, {"torrent_id": 1}, "b"*40))

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from app.modules.plugins.contracts import PluginContext
 
@@ -29,7 +30,7 @@ class ArtworkGenerationRun:
         self.config = dict(context.config)
         selected_libraries = plugin._string_set(self.config.get("include_libraries"))
         if selected_libraries:
-            self.config["library_ids"] = list(selected_libraries)
+            self.config["library_ids"] = sorted(selected_libraries)
         self._configure_style()
         self.config["show_count"] = bool(self.config.get("show_item_count", False))
         if bool(self.config.get("use_primary", True)):
@@ -133,6 +134,20 @@ class ArtworkGenerationRun:
         except Exception as error:
             self._record_failure(item_key, library_id, library_name, error)
 
+    def _source_signature(self, library, listing):
+        tags = []
+        for row in listing.get("items") or []:
+            primary = row.get("primary_tag") if row.get("has_primary") else None
+            backdrop = row.get("backdrop_tag") if row.get("backdrop_count") else None
+            if (row.get("has_primary") and not primary) or (row.get("backdrop_count") and not backdrop):
+                return ""
+            tags.append((row.get("id"), primary, backdrop))
+        if not any(p or b for _, p, b in tags):
+            return ""
+        inputs = [self.server_id, library["id"], self.plugin._titles(self.config, library),
+                  listing.get("total"), self.config, tags, self.plugin.manifest.version]
+        return hashlib.sha256(json.dumps(inputs, sort_keys=True, default=str).encode()).hexdigest()
+
     async def _generate_library(
         self,
         library: dict[str, Any],
@@ -146,15 +161,35 @@ class ArtworkGenerationRun:
             limit=min(50, self.source_limit * 3),
             include_types=self.plugin._item_types(self.config, library),
         )
+        if str(listing.get("library_id") or library_id) != library_id:
+            raise ValueError("封面素材与目标媒体库不一致")
+        signature = self._source_signature(library, listing)
+        previous = self.context.items.get(item_key) or {}
+        saved = previous.get("result") or {}
+        output = Path(saved["output_path"]) if saved.get("output_path") else None
+        try:
+            intact = bool(output and output.is_file() and output.stat().st_size == saved.get("bytes"))
+        except OSError:
+            intact = False
+        if (intact and signature and self.skip_unchanged and not self.dry_run
+                and previous.get("status") == "updated" and saved.get("source_signature") == signature):
+            return {"library_id": library_id, "name": library_name, "status": "unchanged"}
+        sources = [dict(row) for row in listing.get("items") or []]
         images = await self.plugin._download_images(
             self.context,
             self.server_id,
-            list(listing.get("items") or []),
+            sources,
             self.image_sources,
             self.source_limit,
         )
+        failed = any(row.get("_cover_failed") for row in sources)
+        if not images and (failed or saved.get("source_images")) and not self.dry_run:
+            raise ValueError("未读取到封面素材，保留上次封面")
         cover = await asyncio.to_thread(self._render_cover, library, listing, images)
         digest = hashlib.sha256(cover).hexdigest()
+        unchanged = self._unchanged(previous, digest)
+        if unchanged and intact and not self.dry_run:
+            return {"library_id": library_id, "name": library_name, "status": "unchanged"}
         from .encoding import save_cover
 
         output_path = await asyncio.to_thread(
@@ -164,7 +199,7 @@ class ArtworkGenerationRun:
             library=library_id,
             image_format=self.image_format,
         )
-        if self._unchanged(item_key, digest):
+        if unchanged:
             return {
                 "library_id": library_id,
                 "name": library_name,
@@ -172,6 +207,8 @@ class ArtworkGenerationRun:
             }
         result = self._cover_result(library_id, library_name, listing, images, cover, digest)
         result["output_path"] = str(output_path)
+        if signature and not failed and len(images) == self.source_limit:
+            result["source_signature"] = signature
         await self._publish_cover(cover, result, item_key, library_id, library_name)
         return result
 
@@ -204,8 +241,7 @@ class ArtworkGenerationRun:
             options=self.options,
         )
 
-    def _unchanged(self, item_key: str, digest: str) -> bool:
-        previous = self.context.items.get(item_key) or {}
+    def _unchanged(self, previous: dict, digest: str) -> bool:
         previous_value = previous.get("result")
         previous_result = previous_value if isinstance(previous_value, dict) else {}
         return bool(

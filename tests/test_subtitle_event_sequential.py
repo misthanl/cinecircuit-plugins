@@ -51,3 +51,33 @@ def test_source_search_is_lazy_until_consumer_advances():
         await reports.aclose()
     asyncio.run(run())
     assert calls == ["one"]
+
+
+def test_same_source_fallback_reuses_inventory_and_rejects_wrong_episode(monkeypatch):
+    attempts = []
+    async def reports(requests):
+        yield SimpleNamespace(errors=[], candidates=[
+            SimpleNamespace(provider="one", result_id=str(n), downloadable=True, score=99-n, episode=episode)
+            for n, episode in enumerate([3, 2, 2, 2])
+        ])
+    async def save(context, target, candidates, **kwargs):
+        attempts.append((candidates[0].result_id, kwargs["inventory_cache"]))
+        return {"saved": ["ok"] if len(attempts) == 2 else [], "failed": int(len(attempts) == 1)}
+    monkeypatch.setattr("cinecircuit_plugins.subtitle_manager.plugin.save_candidates", save)
+    identity = resolve_identity({"media_path":"/media/Show.S01E02.mkv", "title":"Show", "media_type":"tv", "season":1, "episode":2})
+    service = SimpleNamespace(search_sequential=reports, download=Mock())
+    asyncio.run(SubtitleWorkspacePlugin()._process_event_identity(SimpleNamespace(config={}, logger=Mock()), service, identity))
+    assert [key for key, _ in attempts] == ["1", "2"]
+    assert attempts[0][1] is attempts[1][1]
+
+
+def test_rank_prioritizes_proof_group_version_and_language():
+    media = SimpleNamespace(media_path="Show.S01E02.WEB-DL.1080p-GROUP.mkv")
+    def rank(title, language="en", score=90, **metadata):
+        item = SimpleNamespace(title=title, language=language, score=score, metadata=metadata)
+        return SubtitleWorkspacePlugin._candidate_rank(item, media, {"auto_subtitle_language_priority": ["en", "zh"]})
+    assert SubtitleWorkspacePlugin._release_profile("Show.WEB-DL.mkv") == ("", {"webdl"})
+    assert rank("Show", file_match=True) > rank("Show.WEB-DL-GROUP")
+    assert rank("Show.WEB-DL-GROUP") > rank("Show.WEB-DL-OTHER", score=95)
+    assert rank("Show.WEB-DL") > rank("Show.BluRay")
+    assert rank("Show", "en") > rank("Show", "zh")

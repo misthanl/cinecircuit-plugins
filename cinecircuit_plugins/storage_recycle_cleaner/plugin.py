@@ -44,16 +44,47 @@ class StorageRecycleCleanerPlugin(PluginBase):
         storage_id = str(context.config.get("storage_id") or "").strip()
         if not storage_id or context.config.get("confirm_permanent") is not True:
             return {"status": "skipped", "reason": "storage_or_confirmation_missing"}
+        from app.modules.plugins.contracts import PluginStateConflict
+        from hashlib import sha256
+
+        state = getattr(context, "state", None)
+        key = "cleanup-" + sha256(storage_id.encode()).hexdigest()
+        lease = None
+        if state is not None:
+            if state.get_record(key):
+                return {"status": "skipped", "reason": "already_running"}
+            try:
+                lease = state.set(key, True, expected_version=0, ttl_seconds=3600)
+            except PluginStateConflict:
+                return {"status": "skipped", "reason": "already_running"}
+        try:
+            return await self._clear(context, storage_id)
+        except Exception:
+            context.logger.warning("回收站清理未确认成功，请核实后再操作")
+            raise
+        finally:
+            if lease:
+                try:
+                    state.delete(key, expected_version=lease["version"])
+                except PluginStateConflict:
+                    context.logger.warning("回收站清理锁已更新，保留当前执行状态")
+
+    async def _clear(self, context, storage_id):
         gateway = context.sdk.require("storage", min_version=1)
         result = await gateway.clear_recycle_bin(
             storage_id, password=str(context.config.get("password") or ""), confirm=True
         )
         if result.get("ok") is not True:
             raise RuntimeError("回收站清理未确认成功")
-        context.logger.info("所选存储回收站清理完成")
+        outcome = result.get("outcome", "accepted")
+        message = {"empty": "所选存储回收站原本为空。", "accepted": "网盘已受理清空请求，结果未复核。",
+                   "cleared": "所选存储的回收站已永久清空。"}.get(outcome)
+        if not message:
+            raise RuntimeError("回收站清理结果未知")
+        context.logger.info(message)
         if context.config.get("notification_enabled", False):
             try:
-                await context.notifications.send("网盘回收站清理", "所选存储的回收站已永久清空。")
+                await context.notifications.send("网盘回收站清理", message)
             except Exception:
                 context.logger.warning("回收站已清空，但通知发送失败；无需重复清理")
-        return {"status": "success", "storage_id": storage_id, "cleared": True}
+        return {"status": "success", "storage_id": storage_id, "outcome": outcome, "cleared": outcome in ("empty", "cleared")}

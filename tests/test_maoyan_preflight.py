@@ -70,3 +70,18 @@ def test_missing_sdk_never_falls_back_to_unchecked_create():
     with pytest.raises(RuntimeError, match="先更新主程序"):
         asyncio.run(MaoyanWatchlistPlugin()._subscribe_candidates(ctx, []))
     ctx.subscriptions.create.assert_not_called()
+
+
+def test_batched_history_checks_legacy_id_instead_of_title_only():
+    ctx = context("subscribed")
+    ctx.items.subscribed_items = Mock(return_value={
+        "maoyan:tv:作品": {"status": "subscribed", "payload": {"media_type": "tv", "source_key": "tmdb", "source_id": "old"}},
+        "maoyan:identity:tv:tmdb:2:": {"status": "subscribed"},
+    })
+    rows = [{"title": title, "media_type": "tv"} for title in ("作品", "其他")]
+    ctx.media.search.side_effect = [{"items": [dict(row, source_key="tmdb", source_id=str(i))]}
+                                    for i, row in enumerate(rows, 1)]
+    actions = asyncio.run(MaoyanWatchlistPlugin()._subscribe_candidates(ctx, rows))
+    assert [item["status"] for item in actions] == ["subscribed", "skipped"]
+    ctx.items.get.assert_not_called()
+    ctx.items.subscribed_items.assert_called_once()

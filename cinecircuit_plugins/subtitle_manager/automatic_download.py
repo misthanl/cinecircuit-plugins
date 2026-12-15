@@ -262,6 +262,8 @@ async def _save_pool(
             and not context.config.get("overwrite_existing", False)
         ):
             result["skipped"] += 1
+            if not result["saved"]:
+                result["reason"] = "already_exists"
             continue
         try:
             saved = await context.media_files.write_subtitle(
@@ -290,10 +292,15 @@ async def save_candidates(
     candidates: list[Any],
     *,
     downloader: Callable[[Any], Awaitable[Any]] | None = None,
+    inventory_cache: dict | None = None,
 ) -> dict[str, Any]:
     result = _result(target["media_path"])
     try:
-        inventory = await context.media_files.subtitles(target["media_path"])
+        inventory = inventory_cache.get("inventory") if inventory_cache is not None else None
+        if inventory is None:
+            inventory = await context.media_files.subtitles(target["media_path"])
+            if inventory_cache is not None:
+                inventory_cache["inventory"] = inventory
     except (OSError, ValueError):
         return {**result, "failed": 1, "reason": "media_path_unavailable"}
     existing = {str(item.get("name") or "").casefold() for item in inventory.get("items") or []}

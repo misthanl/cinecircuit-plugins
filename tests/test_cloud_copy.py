@@ -336,3 +336,35 @@ def test_interval_change_reschedules_and_pause_preserves_due():
     config["full_scan_enabled"] = False
     prepare_interval_scan(config, ctx.state, progress, 1502)
     assert "next_full_scan" not in progress
+
+
+def test_pending_merges_duplicates_and_reuses_directory():
+    ctx = context("source", "target")
+    gateway = ctx.sdk.require.return_value
+    pending = [{"file_id": key, "relative_path": f"films/{key}.mkv", "size": 10, "checksums": {}}
+               for key in ("a", "a", "b")]
+    progress = {"pending": pending}
+    plugin = CloudCopyPlugin()
+    assert asyncio.run(plugin._drain_pending(ctx, gateway, ctx.state, "source", "target", "destination", progress)) == 2
+    assert not progress["pending"]
+    assert gateway.copy_file.await_count == 2
+    gateway.ensure_directory.assert_awaited_once()
+    assert plugin.copy_version(ctx, pending[0], "a") != plugin.copy_version(ctx, {**pending[0], "revision": "2"}, "a")
+
+
+def test_batch_receipts_reload_colliding_shards():
+    from hashlib import sha256
+    ctx = context("source", "target")
+    gateway = ctx.sdk.require.return_value
+    shards = {}
+    for i in range(4097):
+        key = sha256(str(i).encode()).hexdigest()[:3]
+        if key in shards:
+            break
+        shards[key] = str(i)
+    ctx.state.get_many = Mock(return_value={})
+    pending = [{"file_id": value, "relative_path": f"{value}.mkv", "size": 10, "checksums": {}}
+               for value in [shards[key], str(i)]]
+    asyncio.run(CloudCopyPlugin()._drain_pending(ctx, gateway, ctx.state, "source", "target", "destination", {"pending": pending}))
+    ctx.state.get_many.assert_called_once_with(["records-" + key])
+    assert len(ctx.state.values["records-" + key]) == 2

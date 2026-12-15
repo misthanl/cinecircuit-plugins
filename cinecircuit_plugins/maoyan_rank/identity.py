@@ -65,7 +65,8 @@ def latest_release(dates, *, board_date=""):
 
 
 async def match_identity(context: Any, row: dict, cache: dict):
-    key = (row.get("media_type"), row.get("maoyan_id"), row["title"], row.get("year"))
+    key = (row.get("media_type"), row.get("maoyan_id"), row["title"], row.get("year"),
+           row.get("board_date"), row.get("release_info"))
     if key in cache:
         return cache[key]
     results = await context.media.search(row["title"], source="tmdb", count=8)
@@ -90,10 +91,28 @@ async def match_identity(context: Any, row: dict, cache: dict):
         if selected is not None:
             cache[key] = selected
         return selected
+    hint = release_hint(row)
+    dated = [(item, detail_dates(item)) for item in candidates]
+    # A unique matching date on fully dated search cards needs no detail calls.
+    if hint and all(dates for _, dates in dated):
+        exact = [item for item, dates in dated if hint in dates]
+        if len(exact) == 1:
+            cache[key] = exact[0]
+            return exact[0]
     matches, dated_candidates = await _dated_candidates(context, row, candidates)
     if len(matches) == 1:
         cache[key] = matches[0]
         return matches[0]
+    # A year alone can distinguish remakes, but cannot order two releases within that year.
+    years = [(int(str(item["year"])), item) for item, dates in dated
+             if not dates and not any(other is item for _, other in dated_candidates)
+             and re.fullmatch(r"[1-9]\d{3}", str(item.get("year") or ""))]
+    if years:
+        newest_year = max(value for value, _ in years)
+        latest = [item for value, item in years if value == newest_year]
+        if len(latest) == 1 and all(value.year < newest_year for value, _ in dated_candidates):
+            cache[key] = latest[0]
+            return latest[0]
     if dated_candidates:
         # TMDB search order is the final deterministic tie-breaker for equally recent remakes.
         newest = max(value for value, _candidate in dated_candidates)
@@ -179,7 +198,7 @@ async def _dated_candidates(context, row, candidates):
             except Exception:
                 # Search-card dates can still provide a deterministic newest-title fallback.
                 metadata = candidate
-        dates = detail_dates(metadata)
+        dates = detail_dates(metadata) or detail_dates(candidate)
         latest = latest_release(dates, board_date=row.get("board_date") or "")
         if latest is not None:
             dated_candidates.append((latest, candidate))

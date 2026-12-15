@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import time
+import asyncio
+import hashlib
 from collections.abc import Iterable
 from typing import Any
 
@@ -125,8 +127,8 @@ class CookieCloudPlugin(PluginBase):
             return await self._finish(context, summary, started, status="missing_snapshot")
         try:
             cookies = self._decrypt_cookies(context, user_key, snapshot)
-        except ValueError as error:
-            context.logger.warning("CookieCloud 快照解密失败：%s", error)
+        except ValueError:
+            context.logger.warning("CookieCloud 快照解密失败")
             summary["failed"] = 1
             return await self._finish(context, summary, started, status="decrypt_failed")
         catalog = await context.sites.supported_catalog()
@@ -156,24 +158,55 @@ class CookieCloudPlugin(PluginBase):
         cookies: list[dict[str, Any]],
         summary: dict[str, int],
     ) -> None:
+        indexed: dict[str, list[int]] = {}
+        for index, cookie in enumerate(cookies):
+            domain = str(cookie.get("domain") or "").strip().casefold().lstrip(".")
+            if domain:
+                indexed.setdefault(domain, []).append(index)
+        state = context.state.scoped("site-validation-v1")
+        previous = state.get("verified", {}) or {}
+        manual = getattr(context, "trigger", "") == "manual"
+        now = time.time()
+        verified = {}
+        jobs = []
         for resource in catalog.get("items", []):
             if "cookie" not in resource.get("credential_imports", ()):
                 continue
-            cookie = _cookie_header(cookies, resource.get("domains") or [])
+            domains = [resource["cookie_host"]] if resource.get("cookie_host") else resource.get("domains") or []
+            matches: set[int] = set()
+            for value in domains:
+                parts = str(value).strip().casefold().lstrip(".").split(".")
+                for start in range(len(parts)):
+                    matches.update(indexed.get(".".join(parts[start:]), []))
+            cookie = _cookie_header((cookies[i] for i in sorted(matches)), domains,
+                                    path=resource.get("cookie_path") or "/", secure=resource.get("cookie_https", True))
             if not cookie:
                 summary["ignored"] += 1
                 context.logger.info(
                     "CookieCloud 忽略站点 %s：快照中没有匹配 Cookie", resource.get("name")
                 )
                 continue
+            key = hashlib.sha256(repr((resource.get("site_id"), resource.get("revision"), resource.get("id"), domains,
+                resource.get("cookie_path"), resource.get("cookie_https"), cookie)).encode()).hexdigest()
+            if resource.get("site_id") and not manual and previous.get(key, 0) > now:
+                verified[key] = previous[key]
+                summary["valid"] += 1
+                continue
+            jobs.append((key, resource, cookie))
+
+        async def sync(key, resource, cookie):
             summary["checked"] += 1
             try:
-                await self._sync_site(context, resource, cookie, summary)
-            except Exception as error:
+                if await self._sync_site(context, resource, cookie, summary):
+                    verified[key] = now + 43200
+            except Exception:
                 summary["failed"] += 1
-                context.logger.warning(
-                    "CookieCloud 站点 %s 检查失败：%s", resource.get("name"), error
-                )
+                context.logger.warning("CookieCloud 站点 %s 检查失败", resource.get("name"))
+
+        for i in range(0, len(jobs), 3):
+            await asyncio.gather(*(sync(*job) for job in jobs[i:i+3]))
+        if previous != verified:
+            state.set("verified", dict(list(verified.items())[-1000:]), ttl_seconds=43200)
 
     @staticmethod
     async def _sync_site(
@@ -181,7 +214,7 @@ class CookieCloudPlugin(PluginBase):
         resource: dict[str, Any],
         cookie: str,
         summary: dict[str, int],
-    ) -> None:
+    ) -> bool:
         site_name = str(resource.get("name") or resource.get("id") or "未知站点")
         site_id = str(resource.get("site_id") or "")
         if site_id:
@@ -189,7 +222,14 @@ class CookieCloudPlugin(PluginBase):
             if current.get("ok"):
                 summary["valid"] += 1
                 context.logger.info("CookieCloud 站点 Cookie 保持有效：%s", site_name)
-                return
+                return True
+            message = str(current.get("message") or "")
+            if current.get("status_code") != 401 and not any(
+                word in message for word in ("登录失效", "登录页", "未登录", "登录过期", "Cookie 已失效")
+            ):
+                summary["failed"] += 1
+                context.logger.warning("CookieCloud 无法确认站点 %s 登录状态，保留原配置", site_name)
+                return False
         result = await context.sites.apply_cookie(
             str(resource.get("id") or ""),
             cookie,
@@ -202,15 +242,16 @@ class CookieCloudPlugin(PluginBase):
                 "CookieCloud 已%s站点%s：%s",
                 "添加" if created else "更新",
                 site_name,
-                result.get("message") or "成功",
+                "站点已添加" if created else "Cookie 已更新",
             )
-            return
+            return True
         summary["ignored"] += 1
         context.logger.warning(
             "CookieCloud 未采用站点 %s 的候选 Cookie：%s",
             site_name,
-            result.get("message") or "验证未通过",
+            "验证未通过",
         )
+        return False
 
     async def handle_public_api(self, request: PluginApiRequest, context: PluginContext) -> PluginHttpResponse:
         from .http_api import handle
@@ -288,7 +329,7 @@ def _cookies_by_domain(value: object) -> list[dict[str, Any]]:
     return result
 
 
-def _cookie_header(cookies: Iterable[dict[str, Any]], domains: Iterable[object]) -> str:
+def _cookie_header(cookies: Iterable[dict[str, Any]], domains: Iterable[object], *, path="/", secure=True) -> str:
     supported = {
         str(value).strip().casefold().lstrip(".") for value in domains if str(value).strip()
     }
@@ -296,11 +337,18 @@ def _cookie_header(cookies: Iterable[dict[str, Any]], domains: Iterable[object])
     for cookie in cookies:
         domain = str(cookie.get("domain") or "").strip().casefold().lstrip(".")
         if not domain or not any(
-            value == domain or value.endswith(f".{domain}") for value in supported
+            value == domain or (not cookie.get("hostOnly") and "." in domain and value.endswith(f".{domain}")) for value in supported
         ):
             continue
         name = str(cookie.get("name") or "").strip()
         value = str(cookie.get("value") or "")
+        scope = str(cookie.get("path") or "/")
+        if cookie.get("secure") and not secure:
+            continue
+        if path != scope and not path.startswith(scope.rstrip("/") + "/"):
+            continue
+        if any(char in name + value for char in ("\n", "\r", ";")):
+            continue
         score = len(domain) * 1000 + len(str(cookie.get("path") or "/"))
         if name and (name not in candidates or score > candidates[name][0]):
             candidates[name] = (score, value)

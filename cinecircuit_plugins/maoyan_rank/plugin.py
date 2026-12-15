@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from .release_info import release_info
 
-from .history_identity import item_key as history_item_key, processed as history_processed
+from .history_identity import matched_batches, item_key as history_item_key, processed as history_processed
 
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -13,13 +13,14 @@ from app.modules.plugins.runtime_services import http_client
 from app.modules.plugins.contracts import PluginApiRequest, PluginBase, PluginContext, PluginManifest
 from app.modules.plugins.permissions import PluginPermission
 from .statistics import subscription_history, save_run_snapshot, cumulative_statistics
-from .identity import match_identity, exact_candidates
+from .identity import match_identity, exact_candidates, release_hint
 from .prefetch import identity_prefetch
 from .timing import stage_timing
 from .requests import BoardClient, BoardRequestError, board_payload
 from .settings import CONFIG_SCHEMA, normalized
 from .platforms import collect
 from .._shared.rank_logging import result_text
+from .._shared.rank_statistics import RunCache
 
 
 class MaoyanWatchlistPlugin(PluginBase):
@@ -93,8 +94,13 @@ class MaoyanWatchlistPlugin(PluginBase):
             context.logger.warning("%s；其余榜单继续处理，下次重试", error)
         if client.errors and not client.succeeded:
             raise BoardRequestError("所选榜单全部获取失败：" + "；".join(client.errors))
-        rows = self._dedupe(movie_rows, "movie") + [row for media_type in ("movie", "tv", "mixed")
-            for row in self._dedupe([item for item in platform_rows if item["media_type"] == media_type], media_type)]
+        groups = {"movie": [], "tv": [], "mixed": []}
+        for item in platform_rows:
+            if item["media_type"] in groups:
+                groups[item["media_type"]].append(item)
+        rows = self._dedupe(movie_rows, "movie")
+        for media_type, group in groups.items():
+            rows.extend(self._dedupe(group, media_type))
         for row in rows:
             row.setdefault("board_date", board_date)
         actions = await self._subscribe_candidates(context, rows, actions=actions)
@@ -132,44 +138,51 @@ class MaoyanWatchlistPlugin(PluginBase):
     ) -> list[dict[str, Any]]:
         actions = actions if actions is not None else []
         checked: dict[str, dict[str, Any]] = {}
-        identity_cache: dict = {}
+        persistent = RunCache(context, "maoyan-matches-v1")
+        identity_cache: dict = {"persistent": persistent}
         create_checked = getattr(context.subscriptions, "create_checked", None)
         if not callable(create_checked):
             raise RuntimeError("当前主程序不支持订阅前入库检查，请先更新主程序")
         async with identity_prefetch(context, rows, self._prepare_identity, identity_cache) as prepared:
-            async for row, task in prepared:
-                if not row["title"]:
-                    continue
-                try:
-                    match = await task
-                except Exception:
-                    actions.append({**row, "status": "unknown", "reason": "identity_lookup_failed"})
-                    context.logger.warning("%s：媒体识别查询失败，下次重试", row["title"])
-                    continue
-                if match is None:
-                    actions.append({**row, "status": "not_recognized"})
-                    context.logger.warning("%s：未确认媒体身份，下次重试", row["title"])
-                    continue
-                candidate = self._subscription_candidate(row, match)
-                identity = ":".join(str(candidate.get(key) or "") for key in ("media_type", "source_key", "source_id", "season"))
-                if identity in checked:
-                    actions.append({**row, "status": "skipped", "reason": "same_run_duplicate"})
-                    continue
-                if history_processed(context.items, candidate, row["title"]):
-                    actions.append({**row, "status": "skipped"})
-                    continue
-                item_key = history_item_key(candidate)
-                with stage_timing(context, "create_checked", str(row["title"])):
-                    result = await create_checked(item_key, candidate)
-                checked[identity] = result
-                log = context.logger.warning if result.get("status") in {"unknown", "not_recognized"} else context.logger.info
-                log("%s：%s", row["title"], result_text(result))
-                actions.append({**row, "season": candidate.get("season", ""), **result})
+            async for batch, history in matched_batches(prepared, context.items, self._subscription_candidate):
+                for row, candidate in batch:
+                    if isinstance(candidate, Exception):
+                        actions.append({**row, "status": "unknown", "reason": "identity_lookup_failed"})
+                        context.logger.warning("%s：媒体识别查询失败，下次重试", row["title"])
+                        continue
+                    if not candidate:
+                        actions.append({**row, "status": "not_recognized"})
+                        context.logger.warning("%s：未确认媒体身份，下次重试", row["title"])
+                        continue
+                    identity = ":".join(str(candidate.get(key) or "") for key in ("media_type", "source_key", "source_id", "season"))
+                    if identity in checked:
+                        actions.append({**row, "status": "skipped", "reason": "same_run_duplicate"})
+                        continue
+                    if history_processed(history, candidate, row["title"]):
+                        actions.append({**row, "status": "skipped"})
+                        continue
+                    item_key = history_item_key(candidate)
+                    with stage_timing(context, "create_checked", str(row["title"])):
+                        result = await create_checked(item_key, candidate)
+                    checked[identity] = result
+                    log = context.logger.warning if result.get("status") in {"unknown", "not_recognized"} else context.logger.info
+                    log("%s：%s", row["title"], result_text(result))
+                    actions.append({**row, "season": candidate.get("season", ""), **result})
+        persistent.flush()
         return actions
 
     async def _prepare_identity(self, context: Any, row: dict, cache: dict):
         with stage_timing(context, "identity", row["title"]):
-            match = await match_identity(context, row, cache)
+            stable = cache.get("persistent")
+            key = repr((row.get("maoyan_id"), row["title"], row.get("media_type"), row.get("year"), release_hint(row), row.get("board_date")))
+            match = stable.get(key) if stable and row.get("maoyan_id") else None
+            if not match:
+                match = await match_identity(context, row, cache)
+                if (stable and release_hint(row) and row.get("maoyan_id") and match and match.get("source_key") == "tmdb"
+                        and match.get("source_id") and match.get("year") and str(match["year"]) == str(row.get("year"))):
+                    stable.put(key, match, 7 * 86400)
+            if match:
+                match = dict(match)
         if match is not None and row["media_type"] == "mixed":
             row["media_type"] = "tv" if match.get("media_type") in {"tv", "series"} else "movie"
         prepare = getattr(context.subscriptions, "prepare_season", None)

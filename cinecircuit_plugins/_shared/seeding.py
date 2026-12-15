@@ -45,25 +45,37 @@ def excluded(task, config):
     )
 
 
-def map_path(path, old, new):
+def compile_paths(old, new):
     old_lines = [v.strip() for v in str(old or "").splitlines() if v.strip()]
     new_lines = [v.strip() for v in str(new or "").splitlines() if v.strip()]
     if not old_lines and not new_lines:
-        return str(path)
+        return []
     if len(old_lines) != len(new_lines):
         raise ValueError("源目录和目标目录映射行数不一致")
-    for source, target in sorted(
+    return sorted(
         zip(old_lines, new_lines), key=lambda pair: len(pair[0]), reverse=True
-    ):
+    )
+
+
+def map_path(path, old, new):
+    return apply_paths(path, compile_paths(old, new))
+
+
+def apply_paths(path, pairs):
+    if not pairs:
+        return str(path)
+    for source, target in pairs:
         if under(path, source):
             return str(PurePosixPath(target) / PurePosixPath(path).relative_to(source))
     raise ValueError("保存目录未命中路径映射")
 
 
-async def inventory(sdk, uid):
+async def inventory(sdk, uid, completed_only=True):
     items = []
     for offset in range(0, 100001, 500):
-        page = await sdk.inventory(uid, offset=offset, limit=500, completed_only=True)
+        page = await sdk.inventory(uid, offset=offset, limit=500, completed_only=completed_only)
+        if not page["items"] and len(items) < page["total"]:
+            raise ValueError("下载器分页结果不完整，请重新查询")
         items.extend(page["items"])
         if len(items) >= page["total"]:
             return items
@@ -163,11 +175,56 @@ async def queue(
     record(context, key, "checking" if not skip_checking else "ready", payload_for(source), data)
 
 
+def statuses(items, keys):
+    result = {}
+    read = getattr(items, "statuses", None)
+    for offset in range(0, len(keys), 500):
+        group = keys[offset:offset + 500]
+        batch = read(group) if callable(read) else None
+        if isinstance(batch, dict):
+            result.update(batch)
+        else:
+            result.update({key: row["status"] for key in group if (row := items.get(key))})
+    return result
+
+
+async def target_index(sdk, uid, hashes):
+    keys = list(dict.fromkeys(h.casefold() for h in hashes))
+    if len(keys) < 2:
+        return None
+    lookup = getattr(sdk, "inspect_many", None)
+    if callable(lookup) and len(keys) <= 240:
+        found = {}
+        for offset in range(0, len(keys), 60):
+            found.update(await lookup(uid, keys[offset:offset+60]))
+        return found
+    if len(keys) < 12:
+        return None
+    return {row["hash"].casefold(): row for row in await inventory(sdk, uid, False)}
+
+
+def active_pages(context):
+    states = ["submitted", "checking", "ready"]
+    read = getattr(context.items, "active_page", None)
+    if callable(read):
+        after = 0
+        while True:
+            page = read(states, after)
+            if not isinstance(page, list):
+                break
+            yield page
+            if len(page) < 500:
+                return
+            after = page[-1]["id"]
+    for status in states:
+        yield rows(context, status)
+
+
 async def check_queue(context, sdk):
     counts = {"checked": 0, "started": 0, "source_removed": 0, "errors": 0}
     seen = set()
-    for status in ("submitted", "checking", "ready"):
-        for row in rows(context, status):
+    for page in active_pages(context):
+        for row in page:
             if row["item_key"] in seen:
                 continue
             seen.add(row["item_key"])
@@ -175,8 +232,10 @@ async def check_queue(context, sdk):
             receipt = data.get("receipt") or {}
             if not receipt.get("ownership_verified"):
                 continue
-            counts["checked"] += 1
             try:
+                if data.get("next_check", 0) > time() and getattr(context, "trigger", "") == "scheduled":
+                    continue
+                counts["checked"] += 1
                 await check_row(context, sdk, row, counts)
             except Exception as error:
                 counts["errors"] += 1
@@ -192,8 +251,10 @@ async def check_queue(context, sdk):
 
 
 async def statistics(context):
+    read = getattr(context.items, "counts", None)
+    grouped = read() if callable(read) else None
     counts = {
-        status: len(rows(context, status))
+        status: grouped.get(status, 0) if isinstance(grouped, dict) else len(rows(context, status))
         for status in (
             "submitted",
             "checking",
@@ -203,6 +264,8 @@ async def statistics(context):
             "failed",
             "attention",
             "duplicate",
+            "waiting_target",
+            "target_error",
             "missing",
         )
     }
@@ -274,7 +337,20 @@ async def check_row(context, sdk, row, counts):
     if target is None:
         record(context, row["item_key"], "missing", row.get("payload"), data)
         return
+    if (str(target.get("hash", "")).casefold() != str(receipt["hash"]).casefold()
+            or target.get("downloader_id") != receipt["downloader_id"]
+            or target.get("added_on") != receipt["task_added_on"]):
+        record(context, row["item_key"], "attention", row.get("payload"),
+               {**data, "error": "目标任务已变化，请人工确认"})
+        return
     if not complete(target):
+        waits = int(data.get("waits", 0)) + 1
+        if waits >= 60 or target.get("errored"):
+            record(context, row["item_key"], "attention", row.get("payload"),
+                   {**data, "error": "目标校验异常或长时间未完成，请检查下载器"})
+        elif getattr(context, "trigger", "") == "scheduled":
+            record(context, row["item_key"], status, row.get("payload"),
+                   {**data, "waits": waits, "next_check": time() + min(900, 60 * 2 ** min(waits // 4, 4))})
         return
     if data.get("auto_start"):
         await sdk.operate(
@@ -285,6 +361,9 @@ async def check_row(context, sdk, row, counts):
         )
         counts["started"] += 1
     if data.get("remove_source"):
+        latest = await sdk.inspect(receipt["downloader_id"], receipt["hash"], added_on=receipt["task_added_on"])
+        if not latest or not complete(latest) or latest.get("added_on") != receipt["task_added_on"]:
+            return
         await sdk.operate(
             source["downloader_id"],
             source["hash"],
@@ -299,3 +378,4 @@ async def check_row(context, sdk, row, counts):
         row.get("payload"),
         data,
     )
+    return True

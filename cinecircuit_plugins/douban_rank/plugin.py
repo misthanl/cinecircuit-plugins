@@ -13,7 +13,8 @@ from app.modules.plugins.contracts import (
 from app.modules.plugins.permissions import PluginPermission
 from .timing import stage_timing
 from .boards import read_board
-from .media import rating
+from .media import rating, normalized_media
+from .._shared.rank_statistics import RunCache, processed_batch
 from .metadata import merge_detail, needs_metadata, supplement
 from .rss import read_rss
 from .statistics import subscription_history, cumulative_statistics, save_run_snapshot
@@ -160,11 +161,29 @@ class DoubanWatchlistPlugin(PluginBase):
         minimum = self._rating(context.config.get("vote"))
         candidates: dict[str, dict[str, Any]] = {}
         rank_map = {key: (label, media_type, sort) for key, label, media_type, sort in RANK_OPTIONS}
-        for rank in selected:
-            if rank not in rank_map:
-                continue
-            await self._collect_rank(context, rank, rank_map[rank], minimum, candidates)
-        for item in await self._rss_candidates(context):
+        sources = [rank for rank in dict.fromkeys(selected) if rank in rank_map]
+        ratings = RunCache(context, "board-ratings-v1", ttl_seconds=3600)
+        seen = {}
+        for start in range(0, len(sources), 2):
+            group = sources[start:start+2]
+            results = await asyncio.gather(*(
+                read_board(rank, rank_map[rank][1], proxy=bool(context.config.get("proxy")))
+                for rank in group
+            ), return_exceptions=True)
+            for rank, rows in zip(group, results):
+                if isinstance(rows, BaseException):
+                    if not isinstance(rows, Exception):
+                        raise rows
+                    actions.append({"board": rank_map[rank][0], "status": "unknown", "reason": "board_unavailable"})
+                    continue
+                await self._collect_rank(context, rank, rank_map[rank], minimum, candidates, rows, ratings, seen)
+        ratings.flush()
+        try:
+            rss = await self._rss_candidates(context)
+        except Exception:
+            actions.append({"board": "RSS", "status": "unknown", "reason": "feed_unavailable"})
+            rss = []
+        for item in rss:
             if rating(item.get("rating") or item.get("vote_average")) >= minimum:
                 candidates.setdefault(str(item["item_key"]), item)
         await self._apply_candidates(context, candidates, actions)
@@ -181,25 +200,36 @@ class DoubanWatchlistPlugin(PluginBase):
         rank: str,
         settings: tuple[str, str, str],
         minimum: float,
-        candidates: dict[str, dict[str, Any]],
+        candidates: dict[str, dict[str, Any]], rows, ratings, seen,
     ) -> None:
         label, media_type, _sort = settings
-        with stage_timing(context, "board_fetch", rank):
-            rows = await read_board(rank, media_type, proxy=bool(context.config.get("proxy")))
         for position, item in enumerate(rows, 1):
+            item = self._with_season(item)
+            key = item["item_key"]
+            if key in candidates:
+                continue
             if minimum and not item.get("rating"):
-                with stage_timing(context, "rating_identity", str(item["source_id"])):
-                    resolved = await context.media.resolve_identity(
-                        source="douban", source_id=item["source_id"], media_type=media_type
-                    )
-                if resolved and str(resolved.get("source_id")) == item["source_id"]:
-                    item = {
-                        **merge_detail(item, resolved),
-                        "rating": rating(resolved.get("rating") or resolved.get("vote_average")),
-                        "_detail_checked": True,
-                    }
+                if key not in seen:
+                    seen[key] = ratings.get(key)
+                    if not seen[key]:
+                        try:
+                            raw = await context.media.detail("douban", {
+                                "source_id": item["source_id"], "media_type": media_type,
+                                "include_extensions": False, "include_library": False,
+                                "include_credits": False, "include_recommendations": False,
+                            })
+                        except Exception:
+                            continue
+                        resolved = normalized_media(raw, media_type) if isinstance(raw, dict) else None
+                        if resolved and resolved["source_id"] == str(item["source_id"]) and resolved.get("rating"):
+                            seen[key] = resolved
+                            ratings.put(key, {k: resolved.get(k) for k in (
+                                "source_id", "source_key", "media_type", "rating", "title", "overview", "poster"
+                            )}, 3600)
+                if seen[key]:
+                    item = {**merge_detail(item, seen[key]), "rating": seen[key]["rating"]}
             if rating(item.get("rating")) >= minimum:
-                candidates.setdefault(item["item_key"], {**item, "rank": position, "board": label})
+                candidates[key] = {**item, "rank": position, "board": label}
 
     @staticmethod
     async def _apply_candidates(
@@ -210,6 +240,9 @@ class DoubanWatchlistPlugin(PluginBase):
         if actions is None:
             actions = []
         entries = list(candidates.items())
+        known = processed_batch(context.items, candidates)
+        if known is None:
+            known = {key for key in candidates if context.items.processed(key)}
         pending: dict[int, asyncio.Task[Any]] = {}
         try:
             for index, (key, candidate) in enumerate(entries):
@@ -217,10 +250,10 @@ class DoubanWatchlistPlugin(PluginBase):
                     if offset not in pending:
                         next_key, item = entries[offset]
                         pending[offset] = asyncio.create_task(
-                            DoubanWatchlistPlugin._prepare_candidate(context, next_key, item)
+                            DoubanWatchlistPlugin._prepare_candidate(context, next_key, item, known)
                         )
                 prepared = await pending[index]
-                result = await DoubanWatchlistPlugin._create_candidate(context, key, prepared)
+                result = await DoubanWatchlistPlugin._create_candidate(context, key, prepared, known)
                 del pending[index]
                 actions.append({**candidate, "item_key": key, **result})
                 logger = getattr(context, "logger", None)
@@ -236,30 +269,36 @@ class DoubanWatchlistPlugin(PluginBase):
 
     @staticmethod
     async def _prepare_candidate(
-        context: PluginContext, key: str, candidate: dict[str, Any]
+        context: PluginContext, key: str, candidate: dict[str, Any], known=None
     ) -> dict[str, Any]:
-        item = dict(candidate)
+        item = DoubanWatchlistPlugin._with_season(candidate)
         if (
-            not context.items.processed(key)
+            not (key in known if known is not None else context.items.processed(key))
             and not item.get("_detail_checked")
             and needs_metadata(item)
         ):
             with stage_timing(context, "metadata", key):
                 item = await supplement(context.media, item)
             item["_detail_checked"] = True
-        prepare_image = getattr(context.subscriptions, "prepare_notification_image", None)
-        if not context.items.processed(key) and callable(prepare_image):
-            with stage_timing(context, "notification_image", key):
-                await prepare_image(item)
         return item
 
     @staticmethod
-    async def _create_candidate(
-        context: PluginContext, key: str, candidate: dict[str, Any]
-    ) -> dict[str, Any]:
+    def _with_season(candidate):
         candidate = dict(candidate)
+        if candidate.get("media_type") == "tv" and not candidate.get("season"):
+            from .._shared.season_title import explicit_season
+            season = explicit_season(candidate.get("title"), candidate.get("original_title"))
+            if season:
+                candidate["season"] = season
+        return candidate
+
+    @staticmethod
+    async def _create_candidate(
+        context: PluginContext, key: str, candidate: dict[str, Any], known=None
+    ) -> dict[str, Any]:
+        candidate = DoubanWatchlistPlugin._with_season(candidate)
         detail_checked = candidate.pop("_detail_checked", False)
-        if context.items.processed(key):
+        if (key in known if known is not None else context.items.processed(key)):
             return {"status": "skipped"}
         create_checked = getattr(context.subscriptions, "create_checked", None)
         if not callable(create_checked):

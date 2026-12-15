@@ -203,3 +203,16 @@ def test_notification_configuration_reaches_host_gateway(monkeypatch, enabled):
         assert service.broadcast.call_args.args == ("豆瓣想看同步完成", "新增订阅 1 项")
         assert service.broadcast.call_args.kwargs["notification_type"] == "plugin"
     assert "notify" not in {field["key"] for field in manifest["config_schema"]["fields"]}
+
+
+def test_subject_cache_reuses_detail_without_retaining_account(monkeypatch):
+    ctx = context()
+    monkeypatch.setattr("cinecircuit_plugins.douban_wish.plugin.read_user",
+                        AsyncMock(return_value=[dict(title="测试影片", source_id="123")]))
+    for user in ["one", "two"]:
+        result = asyncio.run(DoubanWishPlugin()._sync(ctx, [user], 7, []))
+        assert result["actions"][0]["account"] == user
+    ctx.media.detail.assert_awaited_once()
+    ctx.trigger = "manual"
+    asyncio.run(DoubanWishPlugin()._sync(ctx, ["one"], 7, []))
+    assert ctx.media.detail.await_count == 2

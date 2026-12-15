@@ -92,7 +92,7 @@ class _Media:
         assert payload["source_id"] == "7"
         return {
             "name": "示例演员",
-            "biography": "示例人物简介",
+            "biography": "示例人物简介，毕业于电影学院，曾参演多部电影。",
             "profile": "https://image.example/person.jpg",
             "works": [{"source_id": "99", "character": "Hero"}],
         }
@@ -140,7 +140,7 @@ def test_plugin_updates_person_profile_role_and_image() -> None:
     )
     assert profile == {
         "Name": "示例演员",
-        "Overview": "示例人物简介",
+        "Overview": "示例人物简介，毕业于电影学院，曾参演多部电影。",
         "LockedFields": ["Path", "Name", "Overview"],
     }
     assert context.media_servers.images == ["person-1"]

@@ -57,7 +57,7 @@ def added_records(context: Any) -> list[dict[str, Any]]:
             return records
 
 
-async def _check_downloads(context: Any, rules: list[dict[str, Any]]) -> dict[str, Any]:
+async def _check_downloads(context: Any, rules: list[dict[str, Any]], snapshot=None) -> dict[str, Any]:
     summary: dict[str, Any] = {
         "status": "completed",
         "checked": 0,
@@ -78,7 +78,20 @@ async def _check_downloads(context: Any, rules: list[dict[str, Any]]) -> dict[st
     active = {str(rule["id"]): rule for rule in rules if rule.get("enabled", True)}
     current = await tagged_downloads(context)
     seen: set[tuple[str, str]] = set()
-    for record in added_records(context):
+    records = added_records(context)
+    if snapshot is not None:
+        snapshot.update(tasks=current, records=records)
+    merge = getattr(statistics.ledger(context), "merge_counters", None)
+    counters = {}
+    def save_counters():
+        if counters:
+            try:
+                merge(counters)
+            except Exception:
+                logger.warning("Brush-flow statistics capture failed; cleanup will continue")
+            counters.clear()
+
+    for record in records:
         receipt = record.get("result") or {}
         rule = active.get(str(receipt.get("brush_task_id") or ""))
         pair = (str(receipt.get("downloader_id") or ""), str(receipt.get("hash") or ""))
@@ -86,6 +99,13 @@ async def _check_downloads(context: Any, rules: list[dict[str, Any]]) -> dict[st
             summary["skipped"] += 1
             continue
         candidate = current.get((pair[0], pair[1].casefold()))
+        if candidate is None and callable(getattr(context.downloads, "generation_present", None)):
+            try:
+                if not await context.downloads.generation_present(*pair, added_on=receipt.get("task_added_on")):
+                    context.items.record(record["item_key"], "missing", payload=record.get("payload"), result=receipt)
+                    record["status"] = "missing"
+            except Exception:
+                summary["errors"].append({"task_id": rule["id"], "error": "无法核对任务状态"})
         if candidate is None or not same_generation(receipt, candidate):
             summary["skipped"] += 1
             continue
@@ -93,10 +113,22 @@ async def _check_downloads(context: Any, rules: list[dict[str, Any]]) -> dict[st
         if not configured(rule):
             continue
         try:
+            if snapshot is not None and not eligible(rule, candidate, record.get("payload") or {}):
+                if callable(merge):
+                    counters[statistics.identity(receipt)] = {
+                        "uploaded": statistics.number(candidate.get("uploaded_bytes")),
+                        "downloaded": statistics.number(candidate.get("downloaded")),
+                    }
+                    if len(counters) >= 20:
+                        save_counters()
+                else:
+                    statistics.capture(context, receipt, candidate)
+                continue
             await check_record(context, record, receipt, rule, pair, summary)
         except Exception as error:
             summary["errors"].append({"task_id": rule["id"], "error": str(error)})
             record_cleanup(summary, rule["id"], "failed")
+    save_counters()
     return summary
 
 
@@ -131,7 +163,14 @@ async def check_record(
         logger.warning("Brush-flow statistics capture failed; cleanup will continue")
     if not eligible(rule, task, record.get("payload") or {}):
         return
-    if rule.get("delete_task", False):
+    guard = getattr(context.downloads, "guarded_brush_action", None)
+    if callable(guard):
+        status = "deleted" if rule.get("delete_task", False) else "paused"
+        if status == "deleted" or not task.get("paused"):
+            await guard(*pair, added_on=int(receipt["task_added_on"]), remove=status == "deleted",
+                        tags=sorted(tag_set(task.get("tags"))),
+                        delete_files=bool(rule.get("allow_delete_files", context.config.get("allow_delete_files", False))))
+    elif rule.get("delete_task", False):
         await context.downloads.delete(
             *pair,
             delete_files=bool(
@@ -144,15 +183,16 @@ async def check_record(
             await context.downloads.pause(*pair)
         status = "paused"
     context.items.record(key, status, payload=record.get("payload"), result=receipt)
+    record["status"] = status
     summary[status] += 1
     if status == "deleted" or not task.get("paused"):
         record_cleanup(summary, rule["id"], status)
     statistics.record_execution(context, rule, cleaned=1, reason="已清理" if status == "deleted" else "已暂停")
 
 
-async def check_downloads(context: Any, rules: list[dict[str, Any]]) -> dict[str, Any]:
+async def check_downloads(context: Any, rules: list[dict[str, Any]], snapshot=None) -> dict[str, Any]:
     try:
-        summary = await _check_downloads(context, rules)
+        summary = await _check_downloads(context, rules, snapshot)
     except Exception:
         active = [rule for rule in rules if rule.get("cleanup_enabled", context.config.get("cleanup_enabled", False))]
         await notify_failure(context, active, "清理检查失败")

@@ -38,7 +38,7 @@ async def volume_remaining(
         raise ValueError("保种总体积上限须为非负数")
     if not limit:
         return None
-    owned = {
+    owned = downloads.receipts.get(str(rule["id"]), {}) if hasattr(downloads, "receipts") else {
         (str(receipt.get("downloader_id")), str(receipt.get("hash"))): receipt
         for row in added_records(context)
         if (receipt := row.get("result") or {}).get("ownership_verified")
@@ -66,10 +66,19 @@ async def volume_remaining(
     return max(0, int(limit * 1024**3) - used)
 
 
-async def owned_downloads(context: Any) -> list[dict[str, Any]]:
+class OwnedTasks(list):
+    def __init__(self):
+        super().__init__()
+        self.receipts = {}
+
+
+async def owned_downloads(context: Any, snapshot=None) -> list[dict[str, Any]]:
     """Resolve verified receipts once; failed queries abort intake safely."""
-    current, owned = await tagged_downloads(context), {}
-    for row in added_records(context):
+    current, owned = snapshot["tasks"] if snapshot else await tagged_downloads(context), {}
+    tasks = OwnedTasks()
+    for row in snapshot["records"] if snapshot else added_records(context):
+        if row.get("status") != "added":
+            continue
         receipt = row.get("result") or {}
         pair = (str(receipt.get("downloader_id") or ""), str(receipt.get("hash") or ""))
         added = int(receipt.get("task_added_on") or 0)
@@ -83,4 +92,6 @@ async def owned_downloads(context: Any) -> list[dict[str, Any]]:
             and same_generation(receipt, task)
         ):
             owned[pair] = task
-    return list(owned.values())
+            tasks.receipts.setdefault(str(receipt.get("brush_task_id")), {})[pair] = receipt
+    tasks.extend(owned.values())
+    return tasks

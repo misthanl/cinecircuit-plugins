@@ -15,6 +15,7 @@ from .config import SCHEMA, normalized
 from .discovery import candidates, discover
 from .statistics import subscription_history, save_run_snapshot, cumulative_statistics
 from .._shared.rank_logging import result_text
+from .._shared.rank_statistics import RunCache, processed_batch
 
 
 class OverseasTVPlugin(PluginBase):
@@ -69,11 +70,53 @@ class OverseasTVPlugin(PluginBase):
         today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
         added = 0
         seen = set()
+        details = RunCache(context, "season-details-v1")
+        pending = {}
+        sources = []
+        limit = int(config["max_new"])
+
+        async def flush():
+            nonlocal added
+            known = processed_batch(context.items, pending) or set()
+            for item_key, (media, card, board) in pending.items():
+                board = "、".join(card.get("platforms", [])) or board
+                media["rank_source"].update(platform=board, board=board)
+                result = ({"status": "skipped", "reason": "already_processed"}
+                          if item_key in known else await self._admit(context, config, media, item_key, added))
+                added += result.get("status") == "subscribed"
+                actions.append({"title": media["title"], "season": media["season"], "board": board, **result})
+                sources.append((actions[-1], card))
+                log = context.logger.warning if result.get("status") in {"unknown", "not_recognized"} else context.logger.info
+                log("%s %s：%s", media["title"], media["season"], result_text(result))
+            pending.clear()
+
         async for card, source_id, label in discover(context, config, today, actions):
+            cache_key = f"{config['language']}:{source_id}"
             try:
-                detail = await self._season_detail(context, source_id)
+                detail = details.get(cache_key)
+                if detail is None:
+                    raw = await self._season_detail(context, source_id)
+                    if str(raw.get("tmdb_id") or raw.get("source_id") or "") != source_id:
+                        raise ValueError("剧集身份不一致")
+                    detail = {key: raw.get(key) for key in (
+                        "tmdb_id", "source_id", "vote_count", "rating", "title", "year", "poster", "overview", "status"
+                    )}
+                    detail["seasons"] = [
+                        {k: season.get(k) for k in ("season_number", "air_date", "episode_count")}
+                        for season in raw.get("seasons") or []
+                    ]
+                    if detail["seasons"] and detail.get("title"):
+                        future = any(str(s.get("air_date") or "") >= today.isoformat() for s in detail["seasons"])
+                        ended = str(detail.get("status") or "").casefold() in {"ended", "canceled"}
+                        details.put(cache_key, detail, 7200 if future else (604800 if ended else 21600))
+                if detail.get("_retry"):
+                    raise ValueError("等待下次重试")
                 rows, reason = candidates(detail, config, today, label)
-            except Exception:
+            except Exception as error:
+                if not details.get(cache_key):
+                    response = getattr(error, "response", None)
+                    status = getattr(response, "status_code", None) or getattr(error, "status_code", None)
+                    details.put(cache_key, {"_retry": True}, 3600 if status == 404 else 600)
                 actions.append(
                     {
                         "title": card.get("title"),
@@ -94,18 +137,19 @@ class OverseasTVPlugin(PluginBase):
                 )
             for media in rows:
                 item_key = f"tmdb:tv:{media['source_id']}:{media['season']}"
-                if item_key in seen:
-                    continue
-                seen.add(item_key)
-                result = await self._admit(context, config, media, item_key, added)
-                added += result.get("status") == "subscribed"
-                actions.append(
-                    {"title": media["title"], "season": media["season"], "board": label, **result}
-                )
-                log = context.logger.warning if result.get("status") in {"unknown", "not_recognized"} else context.logger.info
-                log(
-                    "%s %s：%s", media["title"], media["season"], result_text(result)
-                )
+                if item_key not in seen:
+                    seen.add(item_key)
+                    pending[item_key] = (media, card, label)
+            if len(pending) >= min(10, limit - added):
+                await flush()
+            if added >= limit:
+                break
+        if pending:
+            await flush()
+        for action, card in sources:
+            if card.get("platforms"):
+                action["board"] = "、".join(card["platforms"])
+        details.flush()
         return {
             "candidate_count": len(actions),
             "updated_count": added,

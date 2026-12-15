@@ -783,6 +783,7 @@ class LibraryArtworkPlugin(PluginBase):
                             image_type,
                         )
                 except Exception as error:
+                    item["_cover_failed"] = True
                     context.logger.debug(
                         "读取媒体服务器图片失败：%s/%s - %s",
                         item.get("id"),
@@ -791,8 +792,22 @@ class LibraryArtworkPlugin(PluginBase):
                     )
             return None
 
-        values = await asyncio.gather(*(fetch(item) for item in items[: limit * 3]))
-        return [value for value in values if value][:limit]
+        unique = {}
+        for item in items:
+            if item.get("id"):
+                unique.setdefault(str(item["id"]), item)
+        candidates = list(unique.values())[:limit * 3]
+        images = []
+        seen = set()
+        while candidates and len(images) < limit:
+            size = min(4, limit - len(images))
+            values = await asyncio.gather(*(fetch(item) for item in candidates[:size]))
+            del candidates[:size]
+            for value in values:
+                if value and value not in seen:
+                    seen.add(value)
+                    images.append(value)
+        return images
 
     def _item_types(self, config: dict[str, Any], library: dict[str, Any]) -> tuple[str, ...]:
         requested = config.get("include_types")
