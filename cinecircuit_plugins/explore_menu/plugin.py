@@ -52,7 +52,7 @@ class ExploreMenuPlugin(PluginBase):
     manifest = PluginManifest(
         id="explore-menu",
         name="探索菜单扩展",
-        version="1.0.0",
+        version="1.0.1",
         api_version=2,
         entrypoint="plugin:ExploreMenuPlugin",
         description="在探索中浏览腾讯视频、优酷、爱奇艺和芒果 TV 频道片库，各平台独立控制显示。",

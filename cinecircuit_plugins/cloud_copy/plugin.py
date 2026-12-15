@@ -20,7 +20,7 @@ class CloudCopyPlugin(PluginBase):
     manifest = PluginManifest(
         id="cloud-copy",
         name="跨网盘复制",
-        version="1.0.5",
+        version="1.0.6",
         api_version=2,
         entrypoint="plugin:CloudCopyPlugin",
         icon="mdi-content-copy",
