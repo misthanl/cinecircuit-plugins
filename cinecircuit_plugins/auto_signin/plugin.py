@@ -24,7 +24,7 @@ class SiteCheckinPlugin(PluginBase):
         entrypoint="plugin:SiteCheckinPlugin",
         id="auto-signin",
         name="站点签到助手",
-        version="1.0.5",
+        version="1.0.6",
         description="自动登录并签到指定 PT 站点。",
         icon="mdi-calendar-check-outline",
         permissions=(
@@ -162,7 +162,6 @@ class SiteCheckinPlugin(PluginBase):
         for mode in ("login", "sign"):
             await self._notify_site_results(context, [
                 row for row in results if row["mode"] == mode
-                and not row.get("retry_at") and not row.get("deferred_by_login")
             ])
         return {
             "site_count": len(results),
@@ -322,9 +321,10 @@ class SiteCheckinPlugin(PluginBase):
             login_rows = [row for row in results if row.get("mode") == "login"]
             summaries = []
             if sign_rows:
-                summaries.append(
-                    f"签到 {sum(1 for row in sign_rows if row.get('ok'))}/{len(sign_rows)}"
-                )
+                executed = [row for row in sign_rows if not row.get("deferred_by_login")]
+                summary = f"签到 {sum(1 for row in executed if row.get('ok'))}/{len(executed)}"
+                deferred = len(sign_rows) - len(executed)
+                summaries.append(f"{summary}（另有 {deferred} 站待登录检查）" if deferred else summary)
             if login_rows:
                 summaries.append(
                     f"登录 {sum(1 for row in login_rows if row.get('ok'))}/{len(login_rows)}"
@@ -348,7 +348,12 @@ class SiteCheckinPlugin(PluginBase):
             if row.get("ok")
             else "执行失败"
         )
-        return f"{mode}｜{row.get('site_name') or row['site_id']}：{row.get('message') or fallback}"
+        message = str(row.get("message") or fallback)
+        if row.get("deferred_by_login"):
+            message = f"本轮未签到，登录检查未通过（{message}）"
+        if row.get("retry_at"):
+            message += "，待重试"
+        return f"{mode}｜{row.get('site_name') or row['site_id']}：{message}"
 
     @staticmethod
     def _unavailable_sign_sites(inventory: dict[str, Any]) -> set[str]:

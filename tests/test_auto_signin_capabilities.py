@@ -81,6 +81,60 @@ def test_queue_rejection_never_promises_retry():
     assert "retry_at" not in row and "未入队" in row["message"]
 
 
+def test_first_run_notifies_pending_retry_and_retry_notifies_final_result():
+    ctx = retry_context()
+    ctx.config["notification_enabled"] = True
+    ctx.notifications = SimpleNamespace(send=AsyncMock())
+    plugin = SiteCheckinPlugin()
+
+    asyncio.run(plugin.run(ctx))
+
+    title, detail = ctx.notifications.send.call_args.args
+    assert "签到 0/1" in title and detail == "签到｜site：HTTP 502，待重试"
+
+    kind, data = ctx.jobs.schedule_event.call_args.args
+    asyncio.run(plugin.on_event(SimpleNamespace(type=kind, data=data), ctx))
+    title, detail = ctx.notifications.send.call_args.args
+    assert "签到 1/1" in title and "签到重试成功" in detail
+
+
+def test_deferred_sign_in_is_explained_without_counting_as_an_attempt():
+    ctx = retry_context()
+    ctx.config.update(notification_enabled=True, login_sites=["site"])
+    ctx.notifications = SimpleNamespace(send=AsyncMock())
+    ctx.sites.check.side_effect = RuntimeError("HTTP 502")
+
+    asyncio.run(SiteCheckinPlugin().run(ctx))
+
+    ctx.sites.sign_in.assert_not_awaited()
+    title, detail = ctx.notifications.send.call_args.args
+    assert "签到 0/0（另有 1 站待登录检查）" in title
+    assert detail == "签到｜site：本轮未签到，登录检查未通过（HTTP 502），待重试"
+
+
+def test_retry_lists_every_attempt_including_failures():
+    ctx = retry_context()
+    ctx.config.update(notification_enabled=True, sign_sites=["site", "other"], queue_cnt=1)
+    ctx.notifications = SimpleNamespace(send=AsyncMock())
+    ctx.sites.configurations.return_value["items"].append({"id": "other"})
+    ctx.sites.sign_in.side_effect = [
+        RuntimeError("HTTP 502"), RuntimeError("HTTP 502"),
+        {"ok": True}, RuntimeError("HTTP 502"),
+    ]
+    plugin = SiteCheckinPlugin()
+    asyncio.run(plugin.run(ctx))
+    kind, data = ctx.jobs.schedule_event.call_args.args
+
+    asyncio.run(plugin.on_event(SimpleNamespace(type=kind, data=data), ctx))
+
+    title, detail = ctx.notifications.send.call_args.args
+    assert "签到 1/2" in title
+    assert "签到重试成功｜site" in detail
+    assert "签到重试失败｜other：HTTP 502" in detail
+    assert "后重试" not in detail
+    ctx.jobs.schedule_event.assert_called_once()
+
+
 def test_overnight_retry_does_not_repeat_on_daily_run():
     ctx = retry_context()
     plugin = SiteCheckinPlugin()
