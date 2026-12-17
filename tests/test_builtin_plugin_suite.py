@@ -297,15 +297,19 @@ def test_auto_signin_limits_gateway_failure_to_one_retry_across_modes():
     asyncio.run(SiteCheckinPlugin().run(context))
     asyncio.run(SiteCheckinPlugin().run(context))
     context.sites.check.assert_awaited_once()
-    context.notifications.send.assert_not_awaited()
+    pending_notices = [call.args[1] for call in context.notifications.send.await_args_list]
+    assert len(pending_notices) == 2
+    assert all("待重试" in notice for notice in pending_notices)
+    assert any("本轮未签到，登录检查未通过" in notice for notice in pending_notices)
     args = context.jobs.schedule_event.call_args.args
     event = SimpleNamespace(type=args[0], data=args[1])
     asyncio.run(SiteCheckinPlugin().on_event(event, context))
+    finished_notices = context.notifications.send.await_count
     asyncio.run(SiteCheckinPlugin().run(context))
     context.jobs.schedule_event.assert_called_once()
     assert context.sites.check.await_count == 2
     context.sites.sign_in.assert_not_awaited()
-    context.notifications.send.assert_awaited_once()
+    assert context.notifications.send.await_count == finished_notices == 4
     assert "重试失败" in context.notifications.send.await_args.args[1]
     assert all(item["result"]["retry_count"] == 1 for item in records.values())
 
