@@ -105,7 +105,10 @@
         "navigation": {}
       },
       "package_url": "packages/auto-signin-1.0.6-1181a22b45843a8d.zip",
-      "sha256": "1181a22b45843a8d868c8a1adf37ba6c5f39b96d4c84d7ba47856c6196fdf989"
+      "sha256": "1181a22b45843a8d868c8a1adf37ba6c5f39b96d4c84d7ba47856c6196fdf989",
+      "supersedes_sha256": [
+        "9974f6582c1fab2f45e8712ef66c883b98f15cac595c28878d6c6f079f8eb85d"
+      ]
     },
     {
       "manifest": {

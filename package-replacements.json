@@ -44,6 +44,9 @@
     "1.0.4": [
       "b6484c902a35943af8acc7546a794eaa0be061785b3a8e49a3576127e5e7c562",
       "efe98bf2558bb972a8802e4e3d87984057c4b1ee46167264b03a3ef58b05b541"
+    ],
+    "1.0.6": [
+      "9974f6582c1fab2f45e8712ef66c883b98f15cac595c28878d6c6f079f8eb85d"
     ]
   },
   "cast-profile-enricher": {
