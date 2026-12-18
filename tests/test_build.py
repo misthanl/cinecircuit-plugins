@@ -9,6 +9,14 @@ import pytest
 import build as plugin_build
 
 
+def test_archive_validation_rejects_relative_import_outside_installed_package(tmp_path):
+    package = tmp_path / "fixture.zip"
+    with ZipFile(package, "w") as archive:
+        archive.writestr("plugin.py", "def run():\n    from .._shared.season_title import explicit_season\n")
+    with ZipFile(package) as archive, pytest.raises(ValueError, match="relative import escapes"):
+        plugin_build.validate_package_imports(archive)
+
+
 def test_published_reuse_preserves_bytes_and_rejects_source_or_manifest_changes(tmp_path):
     from scripts.package_reuse import reuse_archive
 

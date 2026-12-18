@@ -1,6 +1,7 @@
 """Build independently installable ZIPs. Run with the host development Python."""
 
 import argparse
+import ast
 import hashlib
 import json
 import shutil
@@ -141,6 +142,7 @@ def validate_package(package, factory, manifest):
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         with ZipFile(package) as archive:
+            validate_package_imports(archive)
             archive.extractall(root)
         from scripts.plugin_dependency_guard import check_plugin
 
@@ -161,6 +163,16 @@ def validate_package(package, factory, manifest):
             }
         )
         assert loaded.manifest.to_dict() == manifest
+
+
+def validate_package_imports(archive: ZipFile) -> None:
+    for name in archive.namelist():
+        path = Path(name)
+        if path.suffix != ".py":
+            continue
+        for node in ast.walk(ast.parse(archive.read(name), filename=name)):
+            if isinstance(node, ast.ImportFrom) and node.level > len(path.parts):
+                raise ValueError(f"{name}:{node.lineno}: relative import escapes the plugin package")
 
 
 def include_source(path, manifest):
