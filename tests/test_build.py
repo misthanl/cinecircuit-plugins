@@ -103,6 +103,7 @@ def test_hash_named_package_keeps_version_and_bundles_shared_source(tmp_path, mo
     directory.mkdir(parents=True)
     shared.mkdir()
     (shared / "counter.py").write_text("VALUE = 42\n", encoding="utf-8")
+    (shared / "increment.py").write_text("STEP = 1\n", encoding="utf-8")
     (shared / "unrelated.py").write_text("raise RuntimeError('must not ship')\n", encoding="utf-8")
     manifest = PluginManifest(id="fixture-shared", name="Fixture", version="1.0.0")
     source = f"""from app.modules.plugins.contracts import PluginBase, PluginManifest
@@ -110,7 +111,8 @@ from .._shared.counter import VALUE
 class Plugin(PluginBase):
     manifest = PluginManifest.from_dict({manifest.to_dict()!r})
     async def run(self, context):
-        return {{"value": VALUE}}
+        from .._shared.increment import STEP
+        return {{"value": VALUE + STEP}}
 """
     (directory / "plugin.py").write_text(source, encoding="utf-8")
     for notice in ("LICENSE", "LICENSE_SCOPE.md"):
@@ -127,7 +129,10 @@ class Plugin(PluginBase):
     original = tmp_path / "packages" / first["package"]
     old_bytes = original.read_bytes()
     with ZipFile(original) as archive:
-        assert b"from ._shared.counter import VALUE" in archive.read("plugin.py")
+        packaged_source = archive.read("plugin.py")
+        assert b"from ._shared.counter import VALUE" in packaged_source
+        assert b"        from ._shared.increment import STEP" in packaged_source
+        assert "_shared/increment.py" in archive.namelist()
         assert "_shared/unrelated.py" not in archive.namelist()
         assert archive.read("_shared/counter.py") == (shared / "counter.py").read_bytes()
         assert json.loads(archive.read("manifest.json"))["version"] == "1.0.0"

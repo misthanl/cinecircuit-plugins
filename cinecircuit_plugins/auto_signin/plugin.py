@@ -24,7 +24,7 @@ class SiteCheckinPlugin(PluginBase):
         entrypoint="plugin:SiteCheckinPlugin",
         id="auto-signin",
         name="站点签到助手",
-        version="1.0.6",
+        version="1.0.7",
         description="自动登录并签到指定 PT 站点。",
         icon="mdi-calendar-check-outline",
         permissions=(
@@ -349,10 +349,12 @@ class SiteCheckinPlugin(PluginBase):
             else "执行失败"
         )
         message = str(row.get("message") or fallback)
-        if row.get("deferred_by_login"):
-            message = f"本轮未签到，登录检查未通过（{message}）"
         if row.get("retry_at"):
+            if message in {"登录请求超时", "签到请求超时", "请求超时"}:
+                message = "站点请求超时"
             message += "，待重试"
+        elif row.get("deferred_by_login"):
+            message = f"登录检查未通过（{message}）"
         return f"{mode}｜{row.get('site_name') or row['site_id']}：{message}"
 
     @staticmethod

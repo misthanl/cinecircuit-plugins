@@ -109,7 +109,21 @@ def test_deferred_sign_in_is_explained_without_counting_as_an_attempt():
     ctx.sites.sign_in.assert_not_awaited()
     title, detail = ctx.notifications.send.call_args.args
     assert "签到 0/0（另有 1 站待登录检查）" in title
-    assert detail == "签到｜site：本轮未签到，登录检查未通过（HTTP 502），待重试"
+    assert detail == "签到｜site：HTTP 502，待重试"
+
+
+def test_pending_site_timeouts_use_the_same_short_notification():
+    for mode, message, deferred in (
+        ("sign", "站点请求超时", True),
+        ("sign", "签到请求超时", False),
+        ("login", "站点请求超时", False),
+    ):
+        detail = SiteCheckinPlugin._notification_line({
+            "mode": mode, "site_id": "site", "message": message,
+            "deferred_by_login": deferred, "retry_at": "scheduled",
+        })
+        label = "签到" if mode == "sign" else "登录"
+        assert detail == f"{label}｜site：站点请求超时，待重试"
 
 
 def test_retry_lists_every_attempt_including_failures():

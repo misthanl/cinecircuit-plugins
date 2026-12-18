@@ -4,7 +4,7 @@
       "manifest": {
         "id": "auto-signin",
         "name": "站点签到助手",
-        "version": "1.0.6",
+        "version": "1.0.7",
         "description": "自动登录并签到指定 PT 站点。",
         "icon": "mdi-calendar-check-outline",
         "api_version": 1,
@@ -104,11 +104,8 @@
         "frontend_module": "frontend.js",
         "navigation": {}
       },
-      "package_url": "packages/auto-signin-1.0.6-1181a22b45843a8d.zip",
-      "sha256": "1181a22b45843a8d868c8a1adf37ba6c5f39b96d4c84d7ba47856c6196fdf989",
-      "supersedes_sha256": [
-        "9974f6582c1fab2f45e8712ef66c883b98f15cac595c28878d6c6f079f8eb85d"
-      ]
+      "package_url": "packages/auto-signin-1.0.7-99962e5ff2cb4be1.zip",
+      "sha256": "99962e5ff2cb4be18c331206a6fb3b6c6f2451d6e50655515799248d3c433e5a"
     },
     {
       "manifest": {

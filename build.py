@@ -3,12 +3,11 @@
 import argparse
 import hashlib
 import json
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
-from scripts.package_shared import shared_imports, shared_files
+from scripts.package_shared import rewrite_shared_imports, shared_imports, shared_files
 from scripts.package_reuse import published_entries, reuse_archive
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
@@ -202,11 +201,12 @@ def write_source(archive, directory, manifest, path, shared):
         return
     if path.suffix == ".py":
         source = path.read_text(encoding="utf-8")
-        if "from .._shared." in source:
+        modules = shared_imports(source)
+        if modules:
             if path.parent != directory:
                 raise ValueError("Shared imports must be declared in a plugin root module")
-            shared.update(shared_imports(source))
-            source = re.sub(r"(?m)^from \.\._shared\.", "from ._shared.", source)
+            shared.update(modules)
+            source = rewrite_shared_imports(source)
             archive.writestr(path.relative_to(directory).as_posix(), source)
             return
     archive.write(path, path.relative_to(directory).as_posix())
