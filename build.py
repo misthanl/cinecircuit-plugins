@@ -118,7 +118,9 @@ def build(*, content_addressed=False, published_ref="", formal_release=False):
         encoding="utf-8",
         newline="\n",
     )
-    publish_catalog(entries, output)
+    publish_catalog(
+        entries, output, {factory.manifest.id: directory for directory, factory in plugins}
+    )
 
 
 def validate_documentation(directory: Path, version: str, *, formal_release: bool = False) -> None:
@@ -296,7 +298,7 @@ def check_dependencies() -> None:
         raise RuntimeError("Plugin dependency boundary failed:\n" + "\n".join(failures))
 
 
-def publish_catalog(entries, output):
+def publish_catalog(entries, output, directories):
     """Publish portable relative GitHub URLs alongside the independent ZIPs."""
     from app.modules.plugins.package_manager import PluginCatalogClient
 
@@ -316,21 +318,28 @@ def publish_catalog(entries, output):
             raise ValueError("Package path must stay inside the build output directory")
         if hashlib.sha256(source.read_bytes()).hexdigest() != entry["sha256"]:
             raise ValueError("Package digest changed before publication")
+        manifest = entry["manifest"]
+        directory = directories[manifest["id"]].relative_to(ROOT).as_posix()
         item = {
-            "manifest": entry["manifest"],
+            "manifest": manifest,
             "package_url": f"packages/{package}",
             "sha256": entry["sha256"],
+            "documentation": {
+                "readme": f"{directory}/README.md",
+                "changelog": f"{directory}/CHANGELOG.md",
+            },
         }
-        manifest = entry["manifest"]
         supersedes = replacements.get(manifest["id"], {}).get(manifest["version"], [])
         if supersedes:
             item["supersedes_sha256"] = [sha for sha in supersedes if sha != entry["sha256"]]
         # Verify the exact format consumed by the host, without a network request.
-        PluginCatalogClient._catalog_item(
+        parsed = PluginCatalogClient._catalog_item(
             item,
             {"id": 1, "name": "fixture/catalog"},
             "https://raw.githubusercontent.com/fixture/catalog/main/plugins.json",
         )
+        if len(parsed["documentation"]) != 2:
+            raise ValueError(f"Invalid GitHub documentation paths for {manifest['id']}")
         shutil.copyfile(source, published / package)
         online.append(item)
     (ROOT / "plugins.json").write_text(
