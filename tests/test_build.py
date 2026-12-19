@@ -123,6 +123,8 @@ class Plugin(PluginBase):
         return {{"value": VALUE + STEP}}
 """
     (directory / "plugin.py").write_text(source, encoding="utf-8")
+    (directory / "README.md").write_text("# Fixture\n\nFixture documentation.\n", encoding="utf-8")
+    (directory / "CHANGELOG.md").write_text("# Versions\n\n## v1.0.0\n\n### Added\n\n- Shared source fixture.\n", encoding="utf-8")
     for notice in ("LICENSE", "LICENSE_SCOPE.md"):
         (tmp_path / notice).write_bytes((plugin_build.ROOT / notice).read_bytes())
     (tmp_path / "frontend-activation.json").write_text('{"plugins":{}}', encoding="utf-8")
