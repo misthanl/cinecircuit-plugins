@@ -46,7 +46,12 @@ https://你的服务地址/plugin-public/cookiecloud
 
 使用该地址前应先在宿主中安装并配置 CookieCloud 插件。
 
-## 开发环境
+## 插件开发
+
+- [插件开发指南](docs/sdk/development.md)涵盖最小插件、权限声明、前端扩展、打包和发布。
+- [插件 SDK v2 参考](docs/sdk/reference.md)列出已发布的能力、最低兼容主程序版本和各操作所需权限。
+
+### 开发环境
 
 需要 Python 3.12+、Node.js 22.19+、pnpm，以及同级的 CineCircuit 主项目作为 SDK 与测试环境：
 
