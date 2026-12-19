@@ -72,7 +72,8 @@ def build(*, content_addressed=False, published_ref=""):
     output.mkdir(exist_ok=True)
     entries = []
     baseline = published_entries(ROOT, published_ref) if published_ref else []
-    for directory, factory in factories():
+    plugins = list(factories())
+    for directory, factory in plugins:
         manifest = factory.manifest.to_dict()
         reused = (
             reuse_archive(ROOT, output, directory, manifest, baseline, published_ref)
@@ -108,7 +109,7 @@ def build(*, content_addressed=False, published_ref=""):
     (output / "packages.json").write_text(
         json.dumps({"plugins": entries}, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    publish_catalog(entries, output)
+    publish_catalog(entries, output, {factory.manifest.id: directory for directory, factory in plugins})
 
 
 def apply_frontend_activation(entries):
@@ -239,7 +240,7 @@ def check_dependencies() -> None:
         raise RuntimeError("Plugin dependency boundary failed:\n" + "\n".join(failures))
 
 
-def publish_catalog(entries, output):
+def publish_catalog(entries, output, directories):
     """Publish portable relative GitHub URLs alongside the independent ZIPs."""
     from app.modules.plugins.package_manager import PluginCatalogClient
 
@@ -265,6 +266,11 @@ def publish_catalog(entries, output):
             "sha256": entry["sha256"],
         }
         manifest = entry["manifest"]
+        directory = directories[manifest["id"]].relative_to(ROOT).as_posix()
+        item["documentation"] = {
+            "readme": f"{directory}/README.md",
+            "changelog": f"{directory}/CHANGELOG.md",
+        }
         supersedes = replacements.get(manifest["id"], {}).get(manifest["version"], [])
         if supersedes:
             item["supersedes_sha256"] = [sha for sha in supersedes if sha != entry["sha256"]]

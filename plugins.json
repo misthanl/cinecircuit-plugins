@@ -105,7 +105,11 @@
         "navigation": {}
       },
       "package_url": "packages/auto-signin-1.0.7-99962e5ff2cb4be1.zip",
-      "sha256": "99962e5ff2cb4be18c331206a6fb3b6c6f2451d6e50655515799248d3c433e5a"
+      "sha256": "99962e5ff2cb4be18c331206a6fb3b6c6f2451d6e50655515799248d3c433e5a",
+      "documentation": {
+        "readme": "cinecircuit_plugins/auto_signin/README.md",
+        "changelog": "cinecircuit_plugins/auto_signin/CHANGELOG.md"
+      }
     },
     {
       "manifest": {
@@ -238,7 +242,11 @@
         ]
       },
       "package_url": "packages/brush-flow-1.0.8-4e5b7bb839b683ad.zip",
-      "sha256": "4e5b7bb839b683ad4c2a356a61fdcc163e422f8a1429dd171c19c9ef9096819e"
+      "sha256": "4e5b7bb839b683ad4c2a356a61fdcc163e422f8a1429dd171c19c9ef9096819e",
+      "documentation": {
+        "readme": "cinecircuit_plugins/brush_flow/README.md",
+        "changelog": "cinecircuit_plugins/brush_flow/CHANGELOG.md"
+      }
     },
     {
       "manifest": {
@@ -397,7 +405,11 @@
         "navigation": {}
       },
       "package_url": "packages/cast-profile-enricher-1.0.7-e918ae36ec0bd72d.zip",
-      "sha256": "e918ae36ec0bd72d14366c9e635146055d853df411295fd8e3684520617ddee3"
+      "sha256": "e918ae36ec0bd72d14366c9e635146055d853df411295fd8e3684520617ddee3",
+      "documentation": {
+        "readme": "cinecircuit_plugins/cast_profile_enricher/README.md",
+        "changelog": "cinecircuit_plugins/cast_profile_enricher/CHANGELOG.md"
+      }
     },
     {
       "manifest": {
@@ -570,7 +582,11 @@
         ]
       },
       "package_url": "packages/cloud-copy-1.0.6-0b03da719e436666.zip",
-      "sha256": "0b03da719e43666634541f242a0e34e48edf9e24d41375d6879d05e32992c2a2"
+      "sha256": "0b03da719e43666634541f242a0e34e48edf9e24d41375d6879d05e32992c2a2",
+      "documentation": {
+        "readme": "cinecircuit_plugins/cloud_copy/README.md",
+        "changelog": "cinecircuit_plugins/cloud_copy/CHANGELOG.md"
+      }
     },
     {
       "manifest": {
@@ -690,7 +706,11 @@
         "jobs": []
       },
       "package_url": "packages/cookiecloud-1.0.5-5f93623b1e285d59.zip",
-      "sha256": "5f93623b1e285d59b1abfe8a7b7eef2ea376347861ba3d0b6e73a9d511f63f46"
+      "sha256": "5f93623b1e285d59b1abfe8a7b7eef2ea376347861ba3d0b6e73a9d511f63f46",
+      "documentation": {
+        "readme": "cinecircuit_plugins/cookiecloud/README.md",
+        "changelog": "cinecircuit_plugins/cookiecloud/CHANGELOG.md"
+      }
     },
     {
       "manifest": {
@@ -826,7 +846,11 @@
         "navigation": {}
       },
       "package_url": "packages/douban-hot-1.0.6-f4680bfe95447fda.zip",
-      "sha256": "f4680bfe95447fda00c28d5b269a22db2e3f3f9d9cd34196423f0d0353186936"
+      "sha256": "f4680bfe95447fda00c28d5b269a22db2e3f3f9d9cd34196423f0d0353186936",
+      "documentation": {
+        "readme": "cinecircuit_plugins/douban_rank/README.md",
+        "changelog": "cinecircuit_plugins/douban_rank/CHANGELOG.md"
+      }
     },
     {
       "manifest": {
@@ -909,7 +933,11 @@
         "navigation": {}
       },
       "package_url": "packages/douban-wish-1.0.2-3a278a45a902cb05.zip",
-      "sha256": "3a278a45a902cb05559ef43a061d69871a2d5e98feba62f560861ffeaad194b0"
+      "sha256": "3a278a45a902cb05559ef43a061d69871a2d5e98feba62f560861ffeaad194b0",
+      "documentation": {
+        "readme": "cinecircuit_plugins/douban_wish/README.md",
+        "changelog": "cinecircuit_plugins/douban_wish/CHANGELOG.md"
+      }
     },
     {
       "manifest": {
@@ -1138,7 +1166,11 @@
         ]
       },
       "package_url": "packages/explore-menu-1.0.1-c96dadb1bfb90cb0.zip",
-      "sha256": "c96dadb1bfb90cb02fc0b71fd7188de8058f34901da374674c6267b69418cf38"
+      "sha256": "c96dadb1bfb90cb02fc0b71fd7188de8058f34901da374674c6267b69418cf38",
+      "documentation": {
+        "readme": "cinecircuit_plugins/explore_menu/README.md",
+        "changelog": "cinecircuit_plugins/explore_menu/CHANGELOG.md"
+      }
     },
     {
       "manifest": {
@@ -1320,7 +1352,11 @@
         ]
       },
       "package_url": "packages/iyuu-autoseed-1.0.4-79c00ebd370e7147.zip",
-      "sha256": "79c00ebd370e714725094533fbc4aa84a5c7d87d47f77f06b67b0fa99809f2ca"
+      "sha256": "79c00ebd370e714725094533fbc4aa84a5c7d87d47f77f06b67b0fa99809f2ca",
+      "documentation": {
+        "readme": "cinecircuit_plugins/iyuu_autoseed/README.md",
+        "changelog": "cinecircuit_plugins/iyuu_autoseed/CHANGELOG.md"
+      }
     },
     {
       "manifest": {
@@ -1591,7 +1627,11 @@
         "navigation": {}
       },
       "package_url": "packages/maoyan-rank-1.0.7-026a9295f6d0e00b.zip",
-      "sha256": "026a9295f6d0e00b7f33e77abea3cbc25995deaacd8a5c926487dd9731ccd23e"
+      "sha256": "026a9295f6d0e00b7f33e77abea3cbc25995deaacd8a5c926487dd9731ccd23e",
+      "documentation": {
+        "readme": "cinecircuit_plugins/maoyan_rank/README.md",
+        "changelog": "cinecircuit_plugins/maoyan_rank/CHANGELOG.md"
+      }
     },
     {
       "manifest": {
@@ -2390,7 +2430,11 @@
         "navigation": {}
       },
       "package_url": "packages/emby-cover-generator-1.0.8-3cfb9335a66c5d85.zip",
-      "sha256": "3cfb9335a66c5d8517dbeb33df1f0a090142995ccfd2779d564319d3534aa230"
+      "sha256": "3cfb9335a66c5d8517dbeb33df1f0a090142995ccfd2779d564319d3534aa230",
+      "documentation": {
+        "readme": "cinecircuit_plugins/media_cover_generator/README.md",
+        "changelog": "cinecircuit_plugins/media_cover_generator/CHANGELOG.md"
+      }
     },
     {
       "manifest": {
@@ -2873,7 +2917,11 @@
         "navigation": {}
       },
       "package_url": "packages/overseas-tv-1.0.5-1f3f1b11cd04a45c.zip",
-      "sha256": "1f3f1b11cd04a45c722d71de94c79547a0aad3983d9902465d68f430b03e0e09"
+      "sha256": "1f3f1b11cd04a45c722d71de94c79547a0aad3983d9902465d68f430b03e0e09",
+      "documentation": {
+        "readme": "cinecircuit_plugins/overseas_tv/README.md",
+        "changelog": "cinecircuit_plugins/overseas_tv/CHANGELOG.md"
+      }
     },
     {
       "manifest": {
@@ -2952,7 +3000,11 @@
         "navigation": {}
       },
       "package_url": "packages/storage-recycle-cleaner-1.0.4-0465cd4a06b82ec3.zip",
-      "sha256": "0465cd4a06b82ec35b721d8d2a2fb04e57a65d5af911036e7b22dad073891ec3"
+      "sha256": "0465cd4a06b82ec35b721d8d2a2fb04e57a65d5af911036e7b22dad073891ec3",
+      "documentation": {
+        "readme": "cinecircuit_plugins/storage_recycle_cleaner/README.md",
+        "changelog": "cinecircuit_plugins/storage_recycle_cleaner/CHANGELOG.md"
+      }
     },
     {
       "manifest": {
@@ -3328,7 +3380,11 @@
         }
       },
       "package_url": "packages/subtitle-manager-1.0.10-8bd341d13f8c618e.zip",
-      "sha256": "8bd341d13f8c618e2e5f3b2303fb1eff9281e5ffd6a6a5ee14bfc0b84bb422fa"
+      "sha256": "8bd341d13f8c618e2e5f3b2303fb1eff9281e5ffd6a6a5ee14bfc0b84bb422fa",
+      "documentation": {
+        "readme": "cinecircuit_plugins/subtitle_manager/README.md",
+        "changelog": "cinecircuit_plugins/subtitle_manager/CHANGELOG.md"
+      }
     },
     {
       "manifest": {
@@ -3525,7 +3581,11 @@
         ]
       },
       "package_url": "packages/torrent-transfer-1.0.4-8f3eb2bb01219a3f.zip",
-      "sha256": "8f3eb2bb01219a3f847f9b242e7d7bde6e9c31d495875cd2415c3bbc6871187a"
+      "sha256": "8f3eb2bb01219a3f847f9b242e7d7bde6e9c31d495875cd2415c3bbc6871187a",
+      "documentation": {
+        "readme": "cinecircuit_plugins/torrent_transfer/README.md",
+        "changelog": "cinecircuit_plugins/torrent_transfer/CHANGELOG.md"
+      }
     }
   ]
 }

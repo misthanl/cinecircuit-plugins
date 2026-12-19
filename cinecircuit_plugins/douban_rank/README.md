@@ -20,3 +20,8 @@
 - 榜单可用性受豆瓣、RSSHub 和自定义来源的访问状态影响。
 - 订阅后的资源搜索与下载遵循主程序的订阅规则。
 - 清理历史后，下一次执行会重新评估榜单中的作品。
+
+## 开发者与项目
+
+- 维护者：misthanl（CineCircuit 插件库）
+- [项目源代码与插件文档](https://github.com/misthanl/cinecircuit-plugins/tree/main/cinecircuit_plugins/douban_rank)
