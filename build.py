@@ -112,6 +112,10 @@ def build(*, content_addressed=False, published_ref="", formal_release=False):
             }
         )
         print(f"built={package.name} bytes={package.stat().st_size}")
+    write_catalogs(entries, output, plugins)
+
+
+def write_catalogs(entries, output, plugins):
     apply_frontend_activation(entries)
     (output / "packages.json").write_text(
         json.dumps({"plugins": entries}, ensure_ascii=False, indent=2),
@@ -144,12 +148,16 @@ def validate_documentation(directory: Path, version: str, *, formal_release: boo
         raise ValueError(f"{directory.name}: CHANGELOG.md must begin with v{version}")
     release_date = headings[0].group(2)
     if formal_release and not release_date:
-        raise ValueError(f"{directory.name}: v{version} requires a publication date for formal release")
+        raise ValueError(
+            f"{directory.name}: v{version} requires a publication date for formal release"
+        )
     if release_date:
         try:
             date.fromisoformat(release_date)
         except ValueError as error:
-            raise ValueError(f"{directory.name}: v{version} has an invalid publication date") from error
+            raise ValueError(
+                f"{directory.name}: v{version} has an invalid publication date"
+            ) from error
     versions = [match.group(1) for match in headings]
     if len(set(versions)) != len(versions) or versions != sorted(
         versions, key=lambda entry: tuple(map(int, entry.split("."))), reverse=True
@@ -172,7 +180,9 @@ def validate_packaged_documentation(directory: Path, package: Path) -> None:
 
 def apply_frontend_activation(entries):
     """Publish author-declared load conditions alongside immutable ZIP digests."""
-    policies = json.loads((ROOT / "frontend-activation.json").read_text(encoding="utf-8"))["plugins"]
+    policies = json.loads((ROOT / "frontend-activation.json").read_text(encoding="utf-8"))[
+        "plugins"
+    ]
     for row in entries:
         policy = policies.get(row["manifest"]["id"])
         if policy is not None:
@@ -231,7 +241,9 @@ def validate_package_imports(archive: ZipFile) -> None:
             continue
         for node in ast.walk(ast.parse(archive.read(name), filename=name)):
             if isinstance(node, ast.ImportFrom) and node.level > len(path.parts):
-                raise ValueError(f"{name}:{node.lineno}: relative import escapes the plugin package")
+                raise ValueError(
+                    f"{name}:{node.lineno}: relative import escapes the plugin package"
+                )
 
 
 def include_source(path, manifest):
