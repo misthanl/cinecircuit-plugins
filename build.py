@@ -4,10 +4,12 @@ import argparse
 import ast
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import date
 from scripts.package_shared import rewrite_shared_imports, shared_imports, shared_files
 from scripts.package_reuse import published_entries, reuse_archive
 from pathlib import Path
@@ -63,16 +65,19 @@ def preserve_published_version(package: Path) -> None:
     shutil.copyfile(published, package)
 
 
-def build(*, content_addressed=False, published_ref=""):
+def build(*, content_addressed=False, published_ref="", formal_release=False):
     from cinecircuit_plugins.catalog import factories
 
     check_dependencies()
+    plugins = list(factories())
+    for directory, factory in plugins:
+        validate_documentation(directory, factory.manifest.version, formal_release=formal_release)
     build_frontends()
     output = ROOT / "dist"
     output.mkdir(exist_ok=True)
     entries = []
     baseline = published_entries(ROOT, published_ref) if published_ref else []
-    for directory, factory in factories():
+    for directory, factory in plugins:
         manifest = factory.manifest.to_dict()
         reused = (
             reuse_archive(ROOT, output, directory, manifest, baseline, published_ref)
@@ -80,13 +85,16 @@ def build(*, content_addressed=False, published_ref=""):
             else None
         )
         if reused:
-            validate_package(output / reused["package"], factory, manifest)
+            package = output / reused["package"]
+            validate_packaged_documentation(directory, package)
+            validate_package(package, factory, manifest)
             entries.append(reused)
             print(f"reused={reused['package']}")
             continue
         suffix = ".building.zip" if content_addressed else ".zip"
         package = output / f"{manifest['id']}-{manifest['version']}{suffix}"
         write_package(directory, manifest, package)
+        validate_packaged_documentation(directory, package)
         validate_package(package, factory, manifest)
         if content_addressed:
             digest = hashlib.sha256(package.read_bytes()).hexdigest()
@@ -106,9 +114,58 @@ def build(*, content_addressed=False, published_ref=""):
         print(f"built={package.name} bytes={package.stat().st_size}")
     apply_frontend_activation(entries)
     (output / "packages.json").write_text(
-        json.dumps({"plugins": entries}, ensure_ascii=False, indent=2), encoding="utf-8"
+        json.dumps({"plugins": entries}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+        newline="\n",
     )
     publish_catalog(entries, output)
+
+
+def validate_documentation(directory: Path, version: str, *, formal_release: bool = False) -> None:
+    documents = {}
+    for filename in ("README.md", "CHANGELOG.md"):
+        path = directory / filename
+        if not path.is_file() or path.stat().st_size > 256 * 1024:
+            raise ValueError(f"{directory.name}: missing or oversized {filename}")
+        documents[filename] = path.read_text(encoding="utf-8-sig").strip()
+        if not documents[filename]:
+            raise ValueError(f"{directory.name}: empty {filename}")
+    history = documents["CHANGELOG.md"]
+    headings = list(
+        re.finditer(
+            r"^##[ \t]+v(\d+(?:\.\d+){1,3})(?:[ \t]+-[ \t]+(\d{4}-\d{2}-\d{2}))?[ \t]*$",
+            history,
+            re.M,
+        )
+    )
+    if not headings or headings[0].group(1) != version:
+        raise ValueError(f"{directory.name}: CHANGELOG.md must begin with v{version}")
+    release_date = headings[0].group(2)
+    if formal_release and not release_date:
+        raise ValueError(f"{directory.name}: v{version} requires a publication date for formal release")
+    if release_date:
+        try:
+            date.fromisoformat(release_date)
+        except ValueError as error:
+            raise ValueError(f"{directory.name}: v{version} has an invalid publication date") from error
+    versions = [match.group(1) for match in headings]
+    if len(set(versions)) != len(versions) or versions != sorted(
+        versions, key=lambda entry: tuple(map(int, entry.split("."))), reverse=True
+    ):
+        raise ValueError(f"{directory.name}: CHANGELOG.md versions must be unique and newest first")
+    end = headings[1].start() if len(headings) > 1 else len(history)
+    if not re.search(r"^\s*-\s+\S", history[headings[0].end() : end], re.M):
+        raise ValueError(f"{directory.name}: v{version} has no release notes")
+
+
+def validate_packaged_documentation(directory: Path, package: Path) -> None:
+    with ZipFile(package) as archive:
+        for filename in ("README.md", "CHANGELOG.md"):
+            if (
+                filename not in archive.namelist()
+                or archive.read(filename) != (directory / filename).read_bytes()
+            ):
+                raise ValueError(f"{directory.name}: packaged {filename} does not match source")
 
 
 def apply_frontend_activation(entries):
@@ -279,6 +336,7 @@ def publish_catalog(entries, output):
     (ROOT / "plugins.json").write_text(
         json.dumps({"plugins": online}, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
+        newline="\n",
     )
     print(f"github_catalog=plugins.json packages={len(online)}")
 
@@ -295,5 +353,14 @@ if __name__ == "__main__":
         default="",
         help="Verified published commit for byte-stable reuse of unchanged packages",
     )
+    parser.add_argument(
+        "--formal-release",
+        action="store_true",
+        help="Require the current version's publication date in each plugin changelog",
+    )
     args = parser.parse_args()
-    build(content_addressed=args.content_addressed, published_ref=args.published_ref)
+    build(
+        content_addressed=args.content_addressed,
+        published_ref=args.published_ref,
+        formal_release=args.formal_release,
+    )

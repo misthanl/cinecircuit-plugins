@@ -28,6 +28,7 @@
 - 默认保留已有同名字幕，开启覆盖前请确认需要替换。
 - 繁转简用于自动下载保存的中文字幕；时间轴、语言识别及来源匹配结果建议通过预览核对。
 
-## 更新记录
+## 开发者与项目
 
-- [1.0.7](../../docs/releases/subtitle-manager-1.0.7.md)
+- 维护者：misthanl（CineCircuit 插件库）
+- [项目源代码与插件文档](https://github.com/misthanl/cinecircuit-plugins/tree/main/cinecircuit_plugins/subtitle_manager)

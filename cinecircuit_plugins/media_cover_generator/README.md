@@ -23,3 +23,8 @@
 - 动态封面的播放效果取决于媒体服务器及客户端支持。
 - 较高分辨率、帧率和较长动画会增加生成时间、内存占用和文件大小。
 - 生成效果受可用图片数量、尺寸及质量影响。
+
+## 开发者与项目
+
+- 维护者：misthanl（CineCircuit 插件库）
+- [项目源代码与插件文档](https://github.com/misthanl/cinecircuit-plugins/tree/main/cinecircuit_plugins/media_cover_generator)

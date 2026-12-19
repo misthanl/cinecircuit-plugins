@@ -24,7 +24,7 @@ class SiteCheckinPlugin(PluginBase):
         entrypoint="plugin:SiteCheckinPlugin",
         id="auto-signin",
         name="站点签到助手",
-        version="1.0.7",
+        version="1.0.8",
         description="自动登录并签到指定 PT 站点。",
         icon="mdi-calendar-check-outline",
         permissions=(

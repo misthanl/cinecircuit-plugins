@@ -20,3 +20,8 @@
 - 浏览器上传后，站点验证和更新按插件的执行安排进行。
 - Cookie 失效时，重新登录对应站点并上传新的快照。
 - 请妥善保管 KEY、加密密码和浏览器账号。
+
+## 开发者与项目
+
+- 维护者：misthanl（CineCircuit 插件库）
+- [项目源代码与插件文档](https://github.com/misthanl/cinecircuit-plugins/tree/main/cinecircuit_plugins/cookiecloud)

@@ -20,3 +20,8 @@
 - 定时清理默认关闭，默认周期为每天 03:00。
 - 115 回收站安全密钥为六位数字，启用密码保护时需要填写。
 - 遇到超时或失败，先到网盘检查回收站状态，再决定是否重新执行。
+
+## 开发者与项目
+
+- 维护者：misthanl（CineCircuit 插件库）
+- [项目源代码与插件文档](https://github.com/misthanl/cinecircuit-plugins/tree/main/cinecircuit_plugins/storage_recycle_cleaner)

@@ -21,3 +21,8 @@
 - 各站点的签到规则和频率限制不同，建议设置适当的执行间隔。
 - Cookie 失效、验证码或站点维护可能导致失败，处理后再执行。
 - 清理缓存选项会影响下一次执行使用的签到缓存。
+
+## 开发者与项目
+
+- 维护者：misthanl（CineCircuit 插件库）
+- [项目源代码与插件文档](https://github.com/misthanl/cinecircuit-plugins/tree/main/cinecircuit_plugins/auto_signin)

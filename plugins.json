@@ -4,7 +4,7 @@
       "manifest": {
         "id": "auto-signin",
         "name": "站点签到助手",
-        "version": "1.0.7",
+        "version": "1.0.8",
         "description": "自动登录并签到指定 PT 站点。",
         "icon": "mdi-calendar-check-outline",
         "api_version": 1,
@@ -104,14 +104,14 @@
         "frontend_module": "frontend.js",
         "navigation": {}
       },
-      "package_url": "packages/auto-signin-1.0.7-99962e5ff2cb4be1.zip",
-      "sha256": "99962e5ff2cb4be18c331206a6fb3b6c6f2451d6e50655515799248d3c433e5a"
+      "package_url": "packages/auto-signin-1.0.8-4ded4293c0c8dd5e.zip",
+      "sha256": "4ded4293c0c8dd5e3243613a393f8dd759fbb91a83770b704ef9d34b726f1d3c"
     },
     {
       "manifest": {
         "id": "brush-flow",
         "name": "站点刷流",
-        "version": "1.0.8",
+        "version": "1.0.9",
         "description": "按站点和规则自动选种、下载与删种。",
         "icon": "mdi-swap-vertical",
         "api_version": 2,
@@ -237,14 +237,14 @@
           }
         ]
       },
-      "package_url": "packages/brush-flow-1.0.8-4e5b7bb839b683ad.zip",
-      "sha256": "4e5b7bb839b683ad4c2a356a61fdcc163e422f8a1429dd171c19c9ef9096819e"
+      "package_url": "packages/brush-flow-1.0.9-039b5880cae648d9.zip",
+      "sha256": "039b5880cae648d99a7a3fb4b799c3ac151dc193194ce55efe158f4e7d2ba6b8"
     },
     {
       "manifest": {
         "id": "cast-profile-enricher",
         "name": "演职员资料完善",
-        "version": "1.0.7",
+        "version": "1.0.8",
         "description": "补充影视人物的中文姓名、简介、角色信息与头像。",
         "icon": "mdi-account-star-outline",
         "api_version": 1,
@@ -396,14 +396,14 @@
         "frontend_module": "frontend.js",
         "navigation": {}
       },
-      "package_url": "packages/cast-profile-enricher-1.0.7-e918ae36ec0bd72d.zip",
-      "sha256": "e918ae36ec0bd72d14366c9e635146055d853df411295fd8e3684520617ddee3"
+      "package_url": "packages/cast-profile-enricher-1.0.8-8be363b92386a29f.zip",
+      "sha256": "8be363b92386a29f0c9025b6de86b9b091b35fd074788cace12bfaf13ed0f078"
     },
     {
       "manifest": {
         "id": "cloud-copy",
         "name": "跨网盘复制",
-        "version": "1.0.6",
+        "version": "1.0.7",
         "description": "通过统一存储能力复制文件，支持秒传、校验后秒传及可选服务器中转。保留源文件。",
         "icon": "mdi-content-copy",
         "api_version": 2,
@@ -569,14 +569,14 @@
           }
         ]
       },
-      "package_url": "packages/cloud-copy-1.0.6-0b03da719e436666.zip",
-      "sha256": "0b03da719e43666634541f242a0e34e48edf9e24d41375d6879d05e32992c2a2"
+      "package_url": "packages/cloud-copy-1.0.7-b1da02d70fbfb322.zip",
+      "sha256": "b1da02d70fbfb322f7ffcf8a93f3109a58f668f70a94d6329e17d28e51ae9fa6"
     },
     {
       "manifest": {
         "id": "cookiecloud",
         "name": "CookieCloud 站点同步",
-        "version": "1.0.5",
+        "version": "1.0.6",
         "description": "同步 CookieCloud 数据，自动验证并更新 PT 站点。",
         "icon": "mdi-cloud-sync-outline",
         "api_version": 2,
@@ -689,14 +689,14 @@
         "navigation": {},
         "jobs": []
       },
-      "package_url": "packages/cookiecloud-1.0.5-5f93623b1e285d59.zip",
-      "sha256": "5f93623b1e285d59b1abfe8a7b7eef2ea376347861ba3d0b6e73a9d511f63f46"
+      "package_url": "packages/cookiecloud-1.0.6-afcf19dabb86e4ea.zip",
+      "sha256": "afcf19dabb86e4ea4151448f395d1164c05701b83c7378c0416a543c695a751f"
     },
     {
       "manifest": {
         "id": "douban-hot",
         "name": "豆瓣榜单追踪",
-        "version": "1.0.6",
+        "version": "1.0.7",
         "description": "跟踪豆瓣热门榜单，筛选作品并自动添加订阅。",
         "icon": "mdi-movie-search-outline",
         "api_version": 1,
@@ -825,14 +825,14 @@
         "frontend_module": "frontend.js",
         "navigation": {}
       },
-      "package_url": "packages/douban-hot-1.0.6-f4680bfe95447fda.zip",
-      "sha256": "f4680bfe95447fda00c28d5b269a22db2e3f3f9d9cd34196423f0d0353186936"
+      "package_url": "packages/douban-hot-1.0.7-93b517f542326ff7.zip",
+      "sha256": "93b517f542326ff7ed365e280e668a4216e1d8a9d3279e2733d3d23db30c56f9"
     },
     {
       "manifest": {
         "id": "douban-wish",
         "name": "豆瓣想看",
-        "version": "1.0.2",
+        "version": "1.0.3",
         "description": "同步豆瓣用户的公开想看记录，检查入库情况后自动添加订阅。",
         "icon": "mdi-movie-search-outline",
         "api_version": 1,
@@ -908,14 +908,14 @@
         "frontend_module": "frontend.js",
         "navigation": {}
       },
-      "package_url": "packages/douban-wish-1.0.2-3a278a45a902cb05.zip",
-      "sha256": "3a278a45a902cb05559ef43a061d69871a2d5e98feba62f560861ffeaad194b0"
+      "package_url": "packages/douban-wish-1.0.3-1252f8811a13b3d1.zip",
+      "sha256": "1252f8811a13b3d1ad1b4d7d57072b940e95e08c06a47c9954071d56f6f7000f"
     },
     {
       "manifest": {
         "id": "explore-menu",
         "name": "探索菜单扩展",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "description": "在探索中浏览腾讯视频、优酷、爱奇艺和芒果 TV 频道片库，各平台独立控制显示。",
         "icon": "mdi-compass-outline",
         "api_version": 2,
@@ -1137,14 +1137,14 @@
           }
         ]
       },
-      "package_url": "packages/explore-menu-1.0.1-c96dadb1bfb90cb0.zip",
-      "sha256": "c96dadb1bfb90cb02fc0b71fd7188de8058f34901da374674c6267b69418cf38"
+      "package_url": "packages/explore-menu-1.0.2-d03671d35c2dbc41.zip",
+      "sha256": "d03671d35c2dbc415ad2981ad2d17155289eda61c83b37f523157a13f7262614"
     },
     {
       "manifest": {
         "id": "iyuu-autoseed",
         "name": "IYUU 辅种",
-        "version": "1.0.4",
+        "version": "1.0.5",
         "description": "通过 IYUU 查找其他站点的同源种子，复用已有数据校验做种。",
         "icon": "mdi-source-branch",
         "api_version": 2,
@@ -1319,14 +1319,14 @@
           }
         ]
       },
-      "package_url": "packages/iyuu-autoseed-1.0.4-79c00ebd370e7147.zip",
-      "sha256": "79c00ebd370e714725094533fbc4aa84a5c7d87d47f77f06b67b0fa99809f2ca"
+      "package_url": "packages/iyuu-autoseed-1.0.5-8e37574c297d4915.zip",
+      "sha256": "8e37574c297d4915c910d1a057b0542494b28b752c09c48a2634e7915b69455e"
     },
     {
       "manifest": {
         "id": "maoyan-rank",
         "name": "影视榜单订阅",
-        "version": "1.0.7",
+        "version": "1.0.8",
         "description": "订阅猫眼电影票房榜及腾讯、爱奇艺、芒果、优酷分类榜单。",
         "icon": "mdi-movie-search-outline",
         "api_version": 1,
@@ -1590,14 +1590,14 @@
         "frontend_module": "frontend.js",
         "navigation": {}
       },
-      "package_url": "packages/maoyan-rank-1.0.7-026a9295f6d0e00b.zip",
-      "sha256": "026a9295f6d0e00b7f33e77abea3cbc25995deaacd8a5c926487dd9731ccd23e"
+      "package_url": "packages/maoyan-rank-1.0.8-cbc0546ca1b3893d.zip",
+      "sha256": "cbc0546ca1b3893d85abe03028e342649fea5186ca2d2a5af985fa83c9d61a39"
     },
     {
       "manifest": {
         "id": "emby-cover-generator",
         "name": "媒体库视觉封面",
-        "version": "1.0.8",
+        "version": "1.0.9",
         "description": "为媒体库生成并上传静态或动态风格封面。",
         "icon": "mdi-image-multiple-outline",
         "api_version": 1,
@@ -2389,14 +2389,14 @@
         "frontend_module": "frontend.js",
         "navigation": {}
       },
-      "package_url": "packages/emby-cover-generator-1.0.8-3cfb9335a66c5d85.zip",
-      "sha256": "3cfb9335a66c5d8517dbeb33df1f0a090142995ccfd2779d564319d3534aa230"
+      "package_url": "packages/emby-cover-generator-1.0.9-731473973129e557.zip",
+      "sha256": "731473973129e5578e6c42b9d5523dccf35f8c1a062c5533bed474393ed6c3ba"
     },
     {
       "manifest": {
         "id": "overseas-tv",
         "name": "TMDB 剧集追踪",
-        "version": "1.0.5",
+        "version": "1.0.6",
         "description": "按播出平台追踪近期新剧与新季，自动创建订阅。",
         "icon": "mdi-television-classic",
         "api_version": 1,
@@ -2872,14 +2872,14 @@
         "frontend_module": "frontend.js",
         "navigation": {}
       },
-      "package_url": "packages/overseas-tv-1.0.5-1f3f1b11cd04a45c.zip",
-      "sha256": "1f3f1b11cd04a45c722d71de94c79547a0aad3983d9902465d68f430b03e0e09"
+      "package_url": "packages/overseas-tv-1.0.6-8d4c1abde3c0e411.zip",
+      "sha256": "8d4c1abde3c0e411bb208c51521880ebaf0599fca9659a1b391ed7cb79ebc462"
     },
     {
       "manifest": {
         "id": "storage-recycle-cleaner",
         "name": "网盘回收站清理",
-        "version": "1.0.4",
+        "version": "1.0.5",
         "description": "定时清空所选网盘回收站，释放存储空间。",
         "icon": "mdi-trash-can-outline",
         "api_version": 1,
@@ -2951,14 +2951,14 @@
         "frontend_module": "frontend.js",
         "navigation": {}
       },
-      "package_url": "packages/storage-recycle-cleaner-1.0.4-0465cd4a06b82ec3.zip",
-      "sha256": "0465cd4a06b82ec35b721d8d2a2fb04e57a65d5af911036e7b22dad073891ec3"
+      "package_url": "packages/storage-recycle-cleaner-1.0.5-daad8185832f87d3.zip",
+      "sha256": "daad8185832f87d3efb3145b07971e1adc9d0a2af8092ce5100f5670eaa42267"
     },
     {
       "manifest": {
         "id": "subtitle-manager",
         "name": "字幕管理助手",
-        "version": "1.0.10",
+        "version": "1.0.11",
         "description": "在线搜索、自动匹配并管理媒体外挂字幕。",
         "icon": "mdi-subtitles-outline",
         "api_version": 1,
@@ -3327,14 +3327,14 @@
           "visibility_config_key": "show_sidebar_nav"
         }
       },
-      "package_url": "packages/subtitle-manager-1.0.10-8bd341d13f8c618e.zip",
-      "sha256": "8bd341d13f8c618e2e5f3b2303fb1eff9281e5ffd6a6a5ee14bfc0b84bb422fa"
+      "package_url": "packages/subtitle-manager-1.0.11-b2cd355a0641477e.zip",
+      "sha256": "b2cd355a0641477e87c9dfe7a7c0e8c4c76f818214089f811a314a1a99f51a51"
     },
     {
       "manifest": {
         "id": "torrent-transfer",
         "name": "转移做种",
-        "version": "1.0.4",
+        "version": "1.0.5",
         "description": "将已完成的种子转移到其他下载器，复用原有数据做种。",
         "icon": "mdi-file-move-outline",
         "api_version": 2,
@@ -3524,8 +3524,8 @@
           }
         ]
       },
-      "package_url": "packages/torrent-transfer-1.0.4-8f3eb2bb01219a3f.zip",
-      "sha256": "8f3eb2bb01219a3f847f9b242e7d7bde6e9c31d495875cd2415c3bbc6871187a"
+      "package_url": "packages/torrent-transfer-1.0.5-2e13d679096915a3.zip",
+      "sha256": "2e13d679096915a34cc481d12b684d9909d769cefb61deee263a0ae5bd3a6294"
     }
   ]
 }

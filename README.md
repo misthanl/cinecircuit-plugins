@@ -15,12 +15,16 @@
 | [探索菜单扩展](cinecircuit_plugins/explore_menu/README.md) | 浏览腾讯视频、优酷、爱奇艺及芒果 TV 片库，支持平台筛选与订阅 |
 | [豆瓣榜追更](cinecircuit_plugins/douban_rank/README.md) | 根据榜单与筛选条件添加影视订阅 |
 | [猫眼榜追更](cinecircuit_plugins/maoyan_rank/README.md) | 根据猫眼影视榜单添加订阅 |
+| [豆瓣想看](cinecircuit_plugins/douban_wish/README.md) | 同步豆瓣公开想看记录并添加订阅 |
+| [TMDB 剧集追踪](cinecircuit_plugins/overseas_tv/README.md) | 按平台发现新剧和新季并添加订阅 |
 | [媒体库视觉工坊](cinecircuit_plugins/media_cover_generator/README.md) | 生成并上传媒体库静态或动态封面 |
 | [网盘回收站清理](cinecircuit_plugins/storage_recycle_cleaner/README.md) | 定时清理所选网盘回收站 |
 | [跨网盘复制](cinecircuit_plugins/cloud_copy/README.md) | 在不同网盘账号之间按策略秒传或中转复制，支持自动补齐和工作流交接 |
 | [字幕自动管理](cinecircuit_plugins/subtitle_manager/README.md) | 搜索、匹配并下载媒体字幕 |
 
 可用配置、所需权限和触发方式以各插件清单与应用界面为准。
+
+各插件目录中的 `README.md` 和 `CHANGELOG.md` 会随 ZIP 一同发布，可在 CineCircuit 插件菜单的「关于」和「更新记录」中离线查看。每次发布需核对使用说明，并同步维护对应版本的更新记录；打包脚本会检查这两个文件以及更新记录中的当前版本。
 
 ## 安装与使用
 
