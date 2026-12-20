@@ -86,3 +86,102 @@ if context.sdk.has("configuration"):
 由插件验证外部客户端身份、校验输入，并按用途限定操作和返回内容。公开回调不应返回配置密钥或私有数据。
 
 最新开发中的 SDK 能力会在对应主程序正式发布并核对权限之后更新到这里。使用示例见[插件开发指南](development.md)。
+
+## 订阅和整理决策、消息命令（API v2）
+
+宿主在已启用、可信且获得权限的插件中分发声明的决策点。决策在独立的插件扩展进程执行，超时、异常或插件忙时按宿主规则继续，保留此前已收到的有效决策。没有声明这些能力的旧插件可继续使用原清单。
+
+清单示例：
+
+```json
+{
+  "api_version": 2,
+  "permissions": [
+    "subscription:policy",
+    "organizer:policy",
+    "notification:command",
+    "subscription:toggle"
+  ],
+  "required_capabilities": {
+    "subscription_hooks": 1,
+    "organizer_hooks": 1,
+    "notification_commands": 1
+  },
+  "hooks": [
+    "plugin.before_resource_select",
+    "plugin.before_resource_submit",
+    "plugin.before_resource_download",
+    "plugin.subscribe_completion_check",
+    "plugin.before_transfer"
+  ],
+  "commands": [
+    {"name": "subscribe_toggle", "description": "切换订阅启停", "category": "订阅"}
+  ]
+}
+```
+
+插件只声明实际使用的钩子和权限。清单未声明的钩子不会调用。钩子收到局部业务快照和 `PluginInteractionContext`，其中包含插件 ID 与自身配置。返回空字典表示同意继续。配置快照可在同一次调用内直接读取，宿主每次调用批量加载目标插件的配置和授权。
+
+| 钩子 | 输入 | 可返回的决策 |
+| --- | --- | --- |
+| `plugin.before_resource_select` | `subscription`、`missing_episodes`、`candidates`（每批至多 128 条，含稳定资源 key） | `exclude` 为本批 key 数组，`serialize_upgrade` 为 true 时串行提交同一洗版订阅，`deleted_cooldown_seconds` 为 1～86400 时暂时过滤该订阅近期明确删除的获取资源 |
+| `plugin.before_resource_submit` | `subscription`、`resource`（含 key、标题、季信息、可用的 info_hash、user_specified） | `cancel: true`、`reason`，跳过当前候选 |
+| `plugin.before_resource_download` | 同上 | 同上，在开始外部提交前执行，可阻止一次下载或转存 |
+| `plugin.subscribe_completion_check` | `subscription`、`availability`、`tmdb`（可用时包含播出状态与最近、下次播出集的信息） | `cancel: true`、`reason`、`retry_after_seconds`（上限一天，默认 300 秒），保留活动订阅，按既有 5 分钟调度复查 |
+| `plugin.before_transfer` | `kind`、`source`、`destination`、`media`（含订阅归属）、`existing`（已读取的云端同名目标快照，可为空） | `cancel: true`、`reason`；`preserve_replacement: true` 请求宿主在满足原覆盖策略时先保留旧云盘普通文件，待新目标校验成功再清理 |
+
+订阅策略钩子针对自动订阅执行。宿主继续执行作品身份、缺集、配置路由和任务去重校验。整理决策适用于有有效订阅关联的自动整理。本地整理已有暂存、校验及回滚流程。远端保留替换仅在目标文件 ID 可确认时执行，失败时尝试恢复旧目标；遇到状态不明确时保留暂存件供核对。插件无需也无法通过钩子传递任意待删除路径。下载前可以阻止提交，旧媒体清理由整理覆盖事务处理。
+
+命令示例：
+
+```python
+from app.modules.plugins import PluginBase, PluginInteractionContext
+
+class Plugin(PluginBase):
+    # manifest 与 run 按 API v2 约定实现
+    async def on_hook(self, name, payload, context: PluginInteractionContext):
+        if name == "plugin.subscribe_completion_check" and context.config.get("observe"):
+            return {"cancel": True, "reason": "等待播出状态稳定", "retry_after_seconds": 21600}
+        return {}
+
+    async def handle_command(self, name, args, actor, context: PluginInteractionContext):
+        if name == "subscribe_toggle":
+            return {"subscription": {"mode": "toggle", "keyword": args.strip()}}
+        return {"text": "未知命令"}
+```
+
+命令在 Telegram 或微信已绑定的消息发送者上下文执行。返回 `text` 可正常回复，持有 `subscription:toggle` 权限时允许返回 `subscription`，其中 mode 可取 pause、resume、toggle，keyword 是现有订阅名称或 ID。宿主按发送者权限解析并更新订阅，匹配多项时回复选择列表。命令重名时拒绝执行。已有内置命令名称保留，建议使用 `/subscribe_pause` 与 `/subscribe_resume` 进行明确的启停。
+
+## 下载归属与整理结果
+
+申请 `downloader:read` 后，可使用 `downloads` 能力第 3 版的 `list_tasks(offset=0, limit=100, include_completed=False, include_total=False, subscription_only=False)`。每页最多 200 条。按需设置 `include_total=True` 获取匹配任务总数，部分下载器读取失败时 `total` 为 `null`，通过 `errors` 查看原因。`subscription_only=True` 按已记录的订阅归属查询，独立于下载器的标签。设置 `include_completed=True` 可包含仍在下载器中的已完成任务。
+
+任务字段包含 `subscription_id`、`subscription_acquisition_id`、`source_key`、`source_id`、`season`、`episode`、`season_episode` 和 `source_kind`（`subscription`、`manual`、`unknown`）。归属必须有对应的宿主记录，旧任务缺失有效记录时为 `unknown`。需要长期追踪整理结果时，使用具有 `organizer:history` 权限的 `organizer.history(info_hash=..., downloader_id=..., subscription_id=..., since=..., before_id=..., limit=100)`，其中 `since` 为 Unix 秒，`next_before_id` 为下一页游标，0 表示已读完。成功的整理记录包含其 `id`、源下载器、info hash 与订阅关联。
+
+两种下载器都返回规范化的 `hash`、`downloader_id`、`progress`（百分比）、`added_on`、`completed_on`、`paused`、`errored`、`tags`、`size` 与传输速率。qBittorrent 的 `state` 是原始状态名称，提供 `category` 和 `content_path`；Transmission 的 `state` 是数字状态的字符串表示，`category` 为空，标签合并为逗号分隔字符串。判断下载状态应优先使用宿主规范化的布尔字段与进度。
+
+插件可声明 `download.added`、`download.paused`、`download.resumed`、`download.deleted` 事件，新增归属字段与任务列表一致。宿主产生整理完成事件时同时附带可用的 `organizer_history_id`、`info_hash` 和订阅关联，文件级记录可通过历史接口确认。
+
+## 订阅来源缓存与集数刷新
+
+具有 `subscription:cache_read` 权限的插件，可获取 `subscription_cache` 能力第 1 版。`cache_candidates(source_kind, source_id, offset=0, limit=100)` 读取来源快照中的候选，返回 `saved_at`（Unix 秒）、`ttl_seconds`（默认七天）、`total` 与 `items`。条目包含 `key`、`title`、`subtitle`、`category`、`site_name`、`publish_time`、`season`、`source_instance_id`、`resource_kind`、`media_type`；登录凭据及下载链接不会返回。过期快照返回空条目。`cache_summary(sources=[{"source_kind": "pt", "source_id": "..."}])` 一次读取最多 64 个来源的摘要。省略 `sources` 即按 `offset`、`limit` 分页读取全部缓存来源的摘要，`next_offset` 为 `null` 时读完。成功更新来源缓存时可监听 `plugin.subscription_cache.refreshed`。
+
+自动集数修复可声明 `plugin.subscribe_episodes_refresh`（`subscription_hooks` 第 2 版，权限 `subscription:policy`）。钩子接收 `subscription`、`current_total_episode`、`metadata_total_episode` 和 `scene`。建议增加集数时返回以下格式，宿主会使用现存来源快照重新校验作品、明确的季和集，拒绝无证据的扩大操作。
+
+```json
+{"total_episode": 16, "episode_evidence": [{"source_kind": "pt", "source_id": "site-id", "key": "resource-key"}]}
+```
+
+手动设定总集数的订阅保留其配置。保存集数变化后可监听 `subscribe.episodes_refreshed`（`subscription:read`），事件包含订阅 ID、前后总集数、媒体来源、季和 `scene`，其中 `manual_edit` 表示手动修改，`metadata_refresh` 表示元数据修复。
+
+## 插件通知模板
+
+`notifications` 能力第 3 版允许插件的 API v2 清单声明 `notice_templates`，每项含 `name`、`label`、`title`、`text` 和自定义 `variables`。拥有 `notification:send` 权限的插件通过 `send(title, text, notice_type=..., template_vars=..., mediainfo=..., torrentinfo=..., meta=..., extra_fields=..., diagnostic=..., link=..., rich_text=True)` 使用已声明的模板。用户可在通知模板设置中编辑，模板使用宿主原有的受限 Jinja 语法。富文本支持常见的加粗、斜体、下划线、删除线、代码与换行标记，其余内容转义。宿主提供普通文本回退，Telegram 按渠道字数限制分段。订阅详情链接可使用 `/subscriptions?focus=<订阅ID>`，配置公网地址后可从外部通知直接打开。插件通知渠道收到的消息可选含 `structured`（`notice_type`、`fields`）及 `rich_text`。
+
+## 静态资源与插件状态
+
+清单中的 `frontend_assets` 是随 `frontend_module` 一起发布的相对路径数组，最多 256 项。支持 JS、CSS、字体和常见图片资源，单文件最多 16 MiB，总计最多 64 MiB。前端入口可用相对 URL 加载同一版本的资源；禁止路径越界和访问未声明文件。前端资源的版本 URL 由宿主生成，适用于静态公开内容。
+
+`state` 第 2 版沿用插件 ID、namespace、TTL 与版本机制。`set_json(key, value, ttl_seconds=0, expected_version=None)` 支持单项最多 2 MiB 的 JSON，大项总量最多 64 MiB。`get_many(keys, max_bytes=...)` 最多 200 项且合计最多 5 MiB，`delete_prefix(prefix, limit=200)` 每次最多删除 500 项，`usage()` 提供插件的条目数和字节数。现有 `set` 保留 256 KiB 单项限制。
+
+`configuration` 第 2 版的 `consume_switch(key)` 原子消费自身清单声明的一次性开关，成功后同步更新本次执行的 `context.config`，重复消费返回 `False`。
