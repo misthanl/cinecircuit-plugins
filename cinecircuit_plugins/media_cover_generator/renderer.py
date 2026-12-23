@@ -149,8 +149,8 @@ class CoverRenderOptions:
 class CoverRenderer(CoverFonts):
     """Original deterministic Emby cover compositor built only with Pillow."""
 
-    def __init__(self, font_path: Path | str | None = None) -> None:
-        self.font_path = Path(font_path) if font_path else None
+    def __init__(self, font_path: Path | str | bytes | None = None) -> None:
+        self.font_path = font_path if isinstance(font_path, bytes) else Path(font_path) if font_path else None
 
     def render(
         self,

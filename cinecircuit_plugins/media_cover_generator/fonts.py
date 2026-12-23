@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from io import BytesIO
 from pathlib import Path
 from typing import TypeAlias
 from PIL import Image, ImageDraw, ImageFont
@@ -11,7 +12,7 @@ Font: TypeAlias = ImageFont.ImageFont | ImageFont.FreeTypeFont
 
 
 class CoverFonts:
-    font_path: Path | None
+    font_path: Path | bytes | None
 
     def _fit_font(
         self,
@@ -39,7 +40,7 @@ class CoverFonts:
         cache = getattr(self, "_font_cache", None)
         if cache is None:
             self._font_cache = cache = {}
-        key = (str(self.font_path or ""), size, bold, preset)
+        key = (self.font_path, size, bold, preset)
         if key not in cache:
             if len(cache) >= 32:
                 cache.pop(next(iter(cache)))
@@ -47,13 +48,13 @@ class CoverFonts:
         return cache[key]
 
     @staticmethod
-    def _load_font(font_path: str, size: int, bold: bool, preset: str) -> Font:
+    def _load_font(font_path: Path | bytes | None, size: int, bold: bool, preset: str) -> Font:
         named = CoverFonts._named_font(size, bold, preset)
         if named is not None:
             return named
         names = CoverFonts._font_names(bold, preset)
-        if preset == "modern" and font_path and Path(font_path).is_file():
-            return ImageFont.truetype(font_path, size=size)
+        if preset == "modern" and (isinstance(font_path, bytes) or font_path and font_path.is_file()):
+            return ImageFont.truetype(BytesIO(font_path) if isinstance(font_path, bytes) else font_path, size=size)
         names = names + (
             "NotoSansCJK-Bold.ttc" if bold else "NotoSansCJK-Regular.ttc",
             "NotoSansCJKsc-Bold.otf" if bold else "NotoSansCJKsc-Regular.otf",
@@ -70,8 +71,8 @@ class CoverFonts:
                 path = directory / name
                 if path.is_file():
                     return ImageFont.truetype(str(path), size=size)
-        if font_path and Path(font_path).is_file():
-            return ImageFont.truetype(font_path, size=size)
+        if isinstance(font_path, bytes) or font_path and font_path.is_file():
+            return ImageFont.truetype(BytesIO(font_path) if isinstance(font_path, bytes) else font_path, size=size)
         for name in names:
             try:
                 return ImageFont.truetype(name, size=size)

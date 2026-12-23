@@ -15,7 +15,7 @@ _semaphore = asyncio.Semaphore(1)
 _jobs = state.jobs
 
 
-def start_preview(plugin, config: dict, font_path: Path) -> dict:
+def start_preview(plugin, config: dict, font_path: Path | bytes) -> dict:
     if any(not task.done() for task in _jobs.values()):
         raise ValueError("已有预览正在生成，请稍后重试")
     _jobs.clear()
@@ -109,7 +109,7 @@ def read_sample(style: str, variant: str) -> dict:
     return {"image_bytes": list(data), "mime": "image/jpeg", "width": 1920, "height": 1080}
 
 
-async def render_preview(plugin, config: dict, font_path: Path) -> dict:
+async def render_preview(plugin, config: dict, font_path: Path | bytes) -> dict:
     run = plugin.generation_run(SimpleNamespace(config=config))
     # Preserve selected animation resolution. Pack transport to avoid one Python
     # integer per byte and the host's string-redaction limits.

@@ -55,7 +55,7 @@ class LibraryArtworkPlugin(PluginBase):
         entrypoint="plugin:LibraryArtworkPlugin",
         id="emby-cover-generator",
         name="媒体库视觉封面",
-        version="1.0.9",
+        version="1.0.10",
         description="为媒体库生成并上传静态或动态风格封面。",
         icon="mdi-image-multiple-outline",
         permissions=(
@@ -755,9 +755,34 @@ class LibraryArtworkPlugin(PluginBase):
                 raise RuntimeError(f"首次生成封面需要下载中文字体，但下载失败：{error}") from error
 
     def _valid_font(self, path: Path) -> bool:
-        if not path.is_file() or path.stat().st_size > self.FONT_MAX_BYTES:
+        try:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > self.FONT_MAX_BYTES:
+                return False
+            return hashlib.sha256(path.read_bytes()).hexdigest() == self.FONT_SHA256
+        except FileNotFoundError:
             return False
-        return hashlib.sha256(path.read_bytes()).hexdigest() == self.FONT_SHA256
+
+    async def _font_resource(self, context: PluginContext) -> Path | bytes:
+        font_dir = data_directory(self.manifest.id) / "fonts"
+        cached_font = font_dir / self.FONT_FILENAME
+        if font_dir.is_symlink():
+            raise ValueError("字体缓存目录不能是链接")
+        for _ in range(2):
+            path = await self._ensure_cjk_font(context)
+            if path != cached_font:
+                return path
+            try:
+                data = path.read_bytes()
+            except FileNotFoundError:
+                continue
+            return data
+        raise RuntimeError("中文字体缓存已被另一任务清理，请重试生成")
+
+    def _clear_cached_font(self) -> None:
+        font_dir = data_directory(self.manifest.id) / "fonts"
+        if font_dir.is_symlink():
+            raise ValueError("字体缓存目录不能是链接")
+        (font_dir / self.FONT_FILENAME).unlink(missing_ok=True)
 
     @staticmethod
     def _unique_cover_items(items):
@@ -776,6 +801,8 @@ class LibraryArtworkPlugin(PluginBase):
         image_sources: tuple[str, ...],
         limit: int,
     ) -> list[bytes]:
+        from .source_images import cached_image_key, read_cached_image, write_cached_image
+
         semaphore = asyncio.Semaphore(4)
 
         async def fetch(item: dict[str, Any]) -> bytes | None:
@@ -786,11 +813,28 @@ class LibraryArtworkPlugin(PluginBase):
                     continue
                 try:
                     async with semaphore:
-                        return await context.media_servers.item_image(
+                        tag = str(item.get(f"{image_type.casefold()}_tag") or "")
+                        key = (cached_image_key(server_id, str(item["id"]), image_type, tag)
+                               if tag and not context.config.get("clean_images", True) else "")
+                        if key:
+                            try:
+                                cached = await asyncio.to_thread(read_cached_image, key)
+                            except (OSError, ValueError) as error:
+                                context.logger.warning("封面图片缓存读取失败：%s", type(error).__name__)
+                                cached = None
+                            if cached is not None:
+                                return cached
+                        image = await context.media_servers.item_image(
                             server_id,
                             str(item.get("id") or ""),
                             image_type,
                         )
+                        if key:
+                            try:
+                                await asyncio.to_thread(write_cached_image, key, image)
+                            except (OSError, ValueError) as error:
+                                context.logger.warning("封面图片缓存写入失败：%s", type(error).__name__)
+                        return image
                 except Exception as error:
                     item["_cover_failed"] = True
                     context.logger.debug(

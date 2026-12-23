@@ -88,7 +88,7 @@ class CoverApi:
         config = request.payload.get("config", {})
         if not isinstance(config, dict):
             raise ValueError("预览设置格式不正确")
-        font_path = await self.plugin._ensure_cjk_font(context)
+        font_path = await self.plugin._font_resource(context)
         if request.payload.get("async"):
             return start_preview(self.plugin, {**context.config, **config}, font_path)
         return await render_preview(self.plugin, {**context.config, **config}, font_path)

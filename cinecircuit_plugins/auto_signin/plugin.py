@@ -24,7 +24,7 @@ class SiteCheckinPlugin(PluginBase):
         entrypoint="plugin:SiteCheckinPlugin",
         id="auto-signin",
         name="站点签到助手",
-        version="1.0.8",
+        version="1.0.9",
         description="自动登录并签到指定 PT 站点。",
         icon="mdi-calendar-check-outline",
         permissions=(
@@ -138,6 +138,9 @@ class SiteCheckinPlugin(PluginBase):
         login_ids = self._login_ids(inventory, login_ids, site_ids)
         enabled = {str(x["id"]) for x in inventory.get("items", []) if x.get("enabled", True)}
         today = datetime.now().astimezone().date().isoformat()
+        if retry is None and context.config.get("clean") is True:
+            context.items.clear_once("clean", key_prefix=f"{today}:")
+            context.config["clean"] = False
         day = retry["day"] if retry else today
         pattern = str(context.config.get("retry_keyword") or "").strip()
         if retry:

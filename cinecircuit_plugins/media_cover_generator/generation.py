@@ -64,6 +64,7 @@ class ArtworkGenerationRun:
 
     async def run(self) -> dict[str, Any]:
         from .renderer import CoverRenderer
+        from .source_images import clear_cached_images
 
         requested = list(dict.fromkeys(map(str, self.config.get("selected_servers") or [])))
         if not requested:
@@ -74,7 +75,7 @@ class ArtworkGenerationRun:
         libraries = [library for _, chosen in plans for library in chosen]
         if not libraries:
             return self._skipped("no_libraries", requested)
-        font_path = await self.plugin._ensure_cjk_font(self.context)
+        font_path = await self.plugin._font_resource(self.context)
         self.plugin.renderer = CoverRenderer(font_path)
         try:
             for identity, chosen in plans:
@@ -97,9 +98,24 @@ class ArtworkGenerationRun:
                 len(self.errors),
                 self.dry_run,
             )
-            return {**self._summary(libraries, generated), "server_ids": requested}
+            summary = {**self._summary(libraries, generated), "server_ids": requested}
         finally:
             self.plugin.renderer = None
+            cleanup_errors = []
+            cleanup = [
+                ("clean_images", True, clear_cached_images),
+                ("clean_fonts", False, self.plugin._clear_cached_font),
+            ]
+            for key, default, action in cleanup:
+                if self.config.get(key, default):
+                    try:
+                        await asyncio.to_thread(action)
+                    except (OSError, ValueError) as error:
+                        cleanup_errors.append({"setting": key, "error": type(error).__name__})
+                        self.context.logger.warning("封面缓存清理失败：%s (%s)", key, type(error).__name__)
+        if cleanup_errors:
+            summary["cleanup_errors"] = cleanup_errors
+        return summary
 
     @staticmethod
     def _skipped(reason: str, servers: list[str]) -> dict[str, Any]:
@@ -163,11 +179,17 @@ class ArtworkGenerationRun:
     ) -> dict[str, Any]:
         library_id = str(library.get("id") or "")
         library_name = str(library.get("name") or "媒体库")
-        listing = await self.context.media_servers.library_items(
+        sort_by = self.config.get("sort_by") or "Random"
+        if sort_by not in {"DateCreated", "PremiereDate", "Random"}:
+            sort_by = "Random"
+        gateway = self.context.media_servers
+        sort_option = {"sort_by": sort_by} if getattr(gateway, "supports_library_item_sort", False) is True else {}
+        listing = await gateway.library_items(
             self.server_id,
             library_id,
             limit=min(50, self.source_limit * 3),
             include_types=self.plugin._item_types(self.config, library),
+            **sort_option,
         )
         if str(listing.get("library_id") or library_id) != library_id:
             raise ValueError("封面素材与目标媒体库不一致")

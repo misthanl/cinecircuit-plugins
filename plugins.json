@@ -4,7 +4,7 @@
       "manifest": {
         "id": "auto-signin",
         "name": "站点签到助手",
-        "version": "1.0.8",
+        "version": "1.0.9",
         "description": "自动登录并签到指定 PT 站点。",
         "icon": "mdi-calendar-check-outline",
         "api_version": 1,
@@ -104,8 +104,8 @@
         "frontend_module": "frontend.js",
         "navigation": {}
       },
-      "package_url": "packages/auto-signin-1.0.8-4ded4293c0c8dd5e.zip",
-      "sha256": "4ded4293c0c8dd5e3243613a393f8dd759fbb91a83770b704ef9d34b726f1d3c",
+      "package_url": "packages/auto-signin-1.0.9-e50ce22e0bc8726d.zip",
+      "sha256": "e50ce22e0bc8726d2dc22690307bdec4599e5435c7d3e118d20ef8b04656d651",
       "documentation": {
         "readme": "cinecircuit_plugins/auto_signin/README.md",
         "changelog": "cinecircuit_plugins/auto_signin/CHANGELOG.md"
@@ -1637,7 +1637,7 @@
       "manifest": {
         "id": "emby-cover-generator",
         "name": "媒体库视觉封面",
-        "version": "1.0.9",
+        "version": "1.0.10",
         "description": "为媒体库生成并上传静态或动态风格封面。",
         "icon": "mdi-image-multiple-outline",
         "api_version": 1,
@@ -2429,8 +2429,8 @@
         "frontend_module": "frontend.js",
         "navigation": {}
       },
-      "package_url": "packages/emby-cover-generator-1.0.9-731473973129e557.zip",
-      "sha256": "731473973129e5578e6c42b9d5523dccf35f8c1a062c5533bed474393ed6c3ba",
+      "package_url": "packages/emby-cover-generator-1.0.10-375a828d584ee0a4.zip",
+      "sha256": "375a828d584ee0a4a05a4d12c74110e2ea10f205a9fc4cef4592f5117da29339",
       "documentation": {
         "readme": "cinecircuit_plugins/media_cover_generator/README.md",
         "changelog": "cinecircuit_plugins/media_cover_generator/CHANGELOG.md"

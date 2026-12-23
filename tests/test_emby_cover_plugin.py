@@ -18,10 +18,59 @@ from cinecircuit_plugins.media_cover_generator import (
     LibraryArtworkPlugin,
 )
 from cinecircuit_plugins.media_cover_generator import plugin as cover_plugin_module
+from cinecircuit_plugins.media_cover_generator import source_images
 from cinecircuit_plugins.media_cover_generator.renderer import (
     CoverRenderer,
     CoverRenderOptions,
 )
+
+
+def test_cover_source_cache_setting_changes_fetch_and_cleanup(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(source_images, "cover_directory", lambda: tmp_path)
+    gateway = SimpleNamespace(item_image=AsyncMock(return_value=b"fixture image"))
+    context = SimpleNamespace(config={"clean_images": False}, media_servers=gateway)
+    plugin = LibraryArtworkPlugin()
+    items = [{"id": "item", "has_primary": True, "primary_tag": "stable-provider-tag"}]
+
+    async def read():
+        return await plugin._download_images(context, "server", items, ("Primary",), 1)
+
+    assert asyncio.run(read()) == asyncio.run(read()) == [b"fixture image"]
+    assert gateway.item_image.await_count == 1
+    assert len(list((tmp_path / "source-cache").glob("*.img"))) == 1
+    history = tmp_path / "history"
+    history.mkdir()
+    previous_cover = history / "history.jpg"
+    previous_cover.write_bytes(b"keep")
+    context.config["clean_images"] = True
+    assert asyncio.run(read()) == [b"fixture image"]
+    assert gateway.item_image.await_count == 2
+    source_images.clear_cached_images()
+    assert not list((tmp_path / "source-cache").glob("*.img"))
+    assert previous_cover.read_bytes() == b"keep"
+
+
+def test_cover_font_cleanup_preserves_loaded_resource_and_other_fonts(tmp_path, monkeypatch):
+    library = LibraryArtworkPlugin()
+    folder = tmp_path / "fonts"
+    folder.mkdir()
+    downloaded = folder / library.FONT_FILENAME
+    custom = folder / "custom.ttf"
+    downloaded.write_bytes(b"cached fallback font")
+    custom.write_bytes(b"user font")
+    monkeypatch.setattr(cover_plugin_module, "data_directory", lambda namespace: tmp_path)
+
+    async def font(_):
+        return downloaded
+
+    monkeypatch.setattr(library, "_ensure_cjk_font", font)
+    snapshot = asyncio.run(library._font_resource(SimpleNamespace()))
+    library._clear_cached_font()
+    assert snapshot == b"cached fallback font"
+    assert not downloaded.exists()
+    assert custom.read_bytes() == b"user font"
 from app.modules.plugins.permissions import PluginPermission
 from cinecircuit_plugins.catalog import test_registry as PluginRegistry
 from app.modules.plugins.contracts import PluginApiRequest
@@ -246,6 +295,8 @@ def test_emby_cover_plugin_previews_updates_and_skips_unchanged(monkeypatch) -> 
     source = [jpeg((30 + index * 20, 80, 140)) for index in range(8)]
 
     class MediaServers:
+        supports_library_item_sort = True
+
         def __init__(self) -> None:
             self.uploads: list[bytes] = []
 
@@ -259,10 +310,11 @@ def test_emby_cover_plugin_previews_updates_and_skips_unchanged(monkeypatch) -> 
                 "items": [{"id": "library-1", "name": "华语电影", "collection_type": "movies"}],
             }
 
-        async def library_items(self, server_id, library_id, *, limit, include_types) -> dict:
+        async def library_items(self, server_id, library_id, *, limit, include_types, sort_by) -> dict:
             assert server_id == "emby-1"
             assert library_id == "library-1"
             assert include_types == ("Movie",)
+            assert sort_by == "PremiereDate"
             return {
                 "total": 88,
                 "items": [
@@ -307,6 +359,7 @@ def test_emby_cover_plugin_previews_updates_and_skips_unchanged(monkeypatch) -> 
                 "style": "mosaic",
                 "resolution": "480p",
                 "source_limit": 8,
+                "sort_by": "PremiereDate",
                 "title_map": {"华语电影": {"title": "华语电影", "subtitle": "CINEMA"}},
             },
             media_servers=media_servers,
