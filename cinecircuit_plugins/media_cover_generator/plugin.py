@@ -801,8 +801,6 @@ class LibraryArtworkPlugin(PluginBase):
         image_sources: tuple[str, ...],
         limit: int,
     ) -> list[bytes]:
-        from .source_images import cached_image_key, read_cached_image, write_cached_image
-
         semaphore = asyncio.Semaphore(4)
 
         async def fetch(item: dict[str, Any]) -> bytes | None:
@@ -813,28 +811,7 @@ class LibraryArtworkPlugin(PluginBase):
                     continue
                 try:
                     async with semaphore:
-                        tag = str(item.get(f"{image_type.casefold()}_tag") or "")
-                        key = (cached_image_key(server_id, str(item["id"]), image_type, tag)
-                               if tag and not context.config.get("clean_images", True) else "")
-                        if key:
-                            try:
-                                cached = await asyncio.to_thread(read_cached_image, key)
-                            except (OSError, ValueError) as error:
-                                context.logger.warning("封面图片缓存读取失败：%s", type(error).__name__)
-                                cached = None
-                            if cached is not None:
-                                return cached
-                        image = await context.media_servers.item_image(
-                            server_id,
-                            str(item.get("id") or ""),
-                            image_type,
-                        )
-                        if key:
-                            try:
-                                await asyncio.to_thread(write_cached_image, key, image)
-                            except (OSError, ValueError) as error:
-                                context.logger.warning("封面图片缓存写入失败：%s", type(error).__name__)
-                        return image
+                        return await self._cover_image(context, server_id, item, image_type)
                 except Exception as error:
                     item["_cover_failed"] = True
                     context.logger.debug(
@@ -858,6 +835,34 @@ class LibraryArtworkPlugin(PluginBase):
                     seen.add(value)
                     images.append(value)
         return images
+
+    @staticmethod
+    async def _cover_image(
+        context: PluginContext, server_id: str, item: dict[str, Any], image_type: str,
+    ) -> bytes:
+        from .source_images import cached_image_key, read_cached_image, write_cached_image
+
+        tag = str(item.get(f"{image_type.casefold()}_tag") or "")
+        identity = str(item["id"])
+        key = (
+            cached_image_key(server_id, identity, image_type, tag)
+            if tag and not context.config.get("clean_images", True) else ""
+        )
+        if key:
+            try:
+                cached = await asyncio.to_thread(read_cached_image, key)
+            except (OSError, ValueError) as error:
+                context.logger.warning("封面图片缓存读取失败：%s", type(error).__name__)
+            else:
+                if cached is not None:
+                    return cached
+        image = await context.media_servers.item_image(server_id, identity, image_type)
+        if key:
+            try:
+                await asyncio.to_thread(write_cached_image, key, image)
+            except (OSError, ValueError) as error:
+                context.logger.warning("封面图片缓存写入失败：%s", type(error).__name__)
+        return image
 
     def _item_types(self, config: dict[str, Any], library: dict[str, Any]) -> tuple[str, ...]:
         requested = config.get("include_types")

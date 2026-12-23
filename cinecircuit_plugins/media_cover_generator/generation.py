@@ -64,7 +64,6 @@ class ArtworkGenerationRun:
 
     async def run(self) -> dict[str, Any]:
         from .renderer import CoverRenderer
-        from .source_images import clear_cached_images
 
         requested = list(dict.fromkeys(map(str, self.config.get("selected_servers") or [])))
         if not requested:
@@ -101,21 +100,27 @@ class ArtworkGenerationRun:
             summary = {**self._summary(libraries, generated), "server_ids": requested}
         finally:
             self.plugin.renderer = None
-            cleanup_errors = []
-            cleanup = [
-                ("clean_images", True, clear_cached_images),
-                ("clean_fonts", False, self.plugin._clear_cached_font),
-            ]
-            for key, default, action in cleanup:
-                if self.config.get(key, default):
-                    try:
-                        await asyncio.to_thread(action)
-                    except (OSError, ValueError) as error:
-                        cleanup_errors.append({"setting": key, "error": type(error).__name__})
-                        self.context.logger.warning("封面缓存清理失败：%s (%s)", key, type(error).__name__)
+            cleanup_errors = await self._clean_cover_resources()
         if cleanup_errors:
             summary["cleanup_errors"] = cleanup_errors
         return summary
+
+    async def _clean_cover_resources(self) -> list[dict[str, str]]:
+        from .source_images import clear_cached_images
+
+        errors = []
+        for key, default, action in (
+            ("clean_images", True, clear_cached_images),
+            ("clean_fonts", False, self.plugin._clear_cached_font),
+        ):
+            if not self.config.get(key, default):
+                continue
+            try:
+                await asyncio.to_thread(action)
+            except (OSError, ValueError) as error:
+                errors.append({"setting": key, "error": type(error).__name__})
+                self.context.logger.warning("封面缓存清理失败：%s (%s)", key, type(error).__name__)
+        return errors
 
     @staticmethod
     def _skipped(reason: str, servers: list[str]) -> dict[str, Any]:

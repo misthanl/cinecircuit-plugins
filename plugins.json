@@ -109,7 +109,10 @@
       "documentation": {
         "readme": "cinecircuit_plugins/auto_signin/README.md",
         "changelog": "cinecircuit_plugins/auto_signin/CHANGELOG.md"
-      }
+      },
+      "supersedes_sha256": [
+        "f5ee1e66b8075882a7c6b57edc3dd57dff36b236ff4710f274182c1ab702b953"
+      ]
     },
     {
       "manifest": {
@@ -2429,12 +2432,16 @@
         "frontend_module": "frontend.js",
         "navigation": {}
       },
-      "package_url": "packages/emby-cover-generator-1.0.10-375a828d584ee0a4.zip",
-      "sha256": "375a828d584ee0a4a05a4d12c74110e2ea10f205a9fc4cef4592f5117da29339",
+      "package_url": "packages/emby-cover-generator-1.0.10-74c470e1d1d270b8.zip",
+      "sha256": "74c470e1d1d270b86fc32594ee1aa4e1e877d655e173b2f6daa240eb271e9cc4",
       "documentation": {
         "readme": "cinecircuit_plugins/media_cover_generator/README.md",
         "changelog": "cinecircuit_plugins/media_cover_generator/CHANGELOG.md"
-      }
+      },
+      "supersedes_sha256": [
+        "375a828d584ee0a4a05a4d12c74110e2ea10f205a9fc4cef4592f5117da29339",
+        "3b3daddf76b3cb5fba22adbaa1630b0f7a52a70839804a81482da92c14ecb446"
+      ]
     },
     {
       "manifest": {
